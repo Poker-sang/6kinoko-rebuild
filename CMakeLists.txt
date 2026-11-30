@@ -626,6 +626,10 @@ set_source_files_properties(src/reconstructed/scene_operations.cpp PROPERTIES CO
 
 set_source_files_properties(
     src/squirrel/game_script_api.cpp
+    src/squirrel/actor_initialization.cpp
+    src/squirrel/script_callback_invocation.cpp
+    src/squirrel/squirrel_source_runtime.cpp
+    tests/actor_initialization_contract.cpp
     src/reconstructed/act_document_io.cpp
     src/reconstructed/stage_runtime.cpp
     src/reconstructed/act_source.cpp
