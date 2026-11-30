@@ -2,6 +2,7 @@
 #include "kinoko/direct_input.h"
 #include "kinoko/input_devices.h"
 #include "kinoko/input_cluster.h"
+#include "kinoko/atomic_file.hpp"
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
@@ -47,10 +48,6 @@ public:
         DWORD count = 0;
         return ReadFile(handle_, &record, sizeof(record), &count, nullptr) && count == sizeof(record);
     }
-    void write(const KinokoInputAssignment& record) {
-        DWORD count = 0;
-        WriteFile(handle_, &record, sizeof(record), &count, nullptr);
-    }
 private:
     HANDLE handle_;
 };
@@ -62,11 +59,12 @@ extern "C" int32_t kinoko_input_save_config(KinokoInputManager* manager, const c
     kinoko_trace_i32("46b7c0:this", diagnostic_address(manager));
     kinoko_trace_i32("46b7c0:path", diagnostic_address(path));
     {
-        ConfigFile file(CreateFileA(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                                   FILE_ATTRIBUTE_NORMAL, nullptr));
-        if (!file.valid()) return 0;
-        file.write(manager->keyboard.assignment);
-        if (kinoko_input_devices_size(manager)) file.write(kinoko_input_devices_at(manager, 0)->assignment);
+        kinoko::io::AtomicFile file(path);
+        if (!file) return 0;
+        if (!file.write(&manager->keyboard.assignment, sizeof(KinokoInputAssignment))) return 0;
+        if (kinoko_input_devices_size(manager) &&
+            !file.write(&kinoko_input_devices_at(manager, 0)->assignment, sizeof(KinokoInputAssignment))) return 0;
+        if (!file.commit()) return 0;
     }
     kinoko_trace_squirrel_name("input:config-saved", diagnostic_address(path));
     return 0;

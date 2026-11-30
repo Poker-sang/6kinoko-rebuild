@@ -62,7 +62,9 @@ extern "C" KinokoActKey* __fastcall kinoko_method_clone_act_key(KinokoActKey* so
     if (auto* layout=input.get(&KeyRecord::layout)) {
         const auto* methods=kinoko::legacy::load<const unsigned char*>(layout);
         using Clone=KinokoActLayout* (__thiscall*)(KinokoActLayout*);
-        output.set(&KeyRecord::layout,kinoko::legacy::load<Clone>(methods+5*sizeof(void*))(layout));
+        auto* copy = kinoko::legacy::load<Clone>(methods+5*sizeof(void*))(layout);
+        if (!copy) return nullptr; // Reject the key so layer/document cloning can unwind.
+        output.set(&KeyRecord::layout, copy);
     }
     return reinterpret_cast<KinokoActKey*>(result.release());
 }
