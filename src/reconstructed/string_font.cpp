@@ -193,7 +193,8 @@ extern "C" void kinoko_string_font_rasterize(void* r,const char* character,int32
         temporary.resize(size_t(record.get(&Renderer::stride))*record.get(&Renderer::bound_height));
         record.set(&Renderer::output,static_cast<void*>(temporary.data()));
     }
-    int32_t w=0,h=0;
+    // Empty input and skipped markup retain their transparent outline cell.
+    kinoko::text::GlyphExtent extent{edge,edge};
     {
         FontSession session(r);
         const auto lead=static_cast<unsigned char>(character[0]);
@@ -201,15 +202,18 @@ extern "C" void kinoko_string_font_rasterize(void* r,const char* character,int32
         // The '<' tag prefix consumes the rest when no '>' exists (40FDC4).
         // CStringLayout supplies exactly one character, so it never has a tag.
         if(lead && lead!='<' && (!double_byte || character[1])) {
+            int32_t w=0,h=0;
             const UINT code=double_byte?(UINT(lead)<<8)|static_cast<unsigned char>(character[1])
                 :static_cast<UINT>(static_cast<signed char>(lead));
             glyph(r,code,w,h);
+            extent=kinoko::text::atlas_glyph_extent(w,h,edge,
+                record.get(&Renderer::bound_width),record.get(&Renderer::bound_height));
         }
     }
-    if(edge) outline(r,temporary.data(),
+    if(edge && extent.width && extent.height) outline(r,temporary.data(),
         static_cast<uint32_t*>(record.get(&Renderer::destination)));
-    if(width) *width=w+edge;
-    if(height) *height=h+edge;
+    if(width) *width=extent.width;
+    if(height) *height=extent.height;
 }
 extern "C" int32_t kinoko_string_font_texture(void* r) {
     kinoko::ComOwner<IDirect3DTexture9> texture;

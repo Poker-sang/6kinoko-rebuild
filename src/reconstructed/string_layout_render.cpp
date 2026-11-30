@@ -5,6 +5,7 @@
 #include "kinoko/quad_render.h"
 #include "kinoko/legacy_memory.hpp"
 #include <cstring>
+#include <algorithm>
 using kinoko::legacy::pointer;
 using kinoko::legacy::StringView;
 namespace {
@@ -26,8 +27,9 @@ extern "C" int32_t __fastcall kinoko_method_update_string_layout(KinokoStringLay
     // Original consumes pending multibyte characters before visibility testing.
     if(pending.length()) {
         const char* cursor=pending.data();
-        while(*cursor) {
-            const char* next=CharNextA(cursor);
+        const char* const end=cursor+pending.length();
+        while(cursor<end && *cursor) {
+            const char* next=(std::min<const char*>)(end,CharNextA(cursor));
             char character[8]{};
             std::memcpy(character,cursor,static_cast<size_t>(next-cursor));
             kinoko_string_add_character(layout,character);
