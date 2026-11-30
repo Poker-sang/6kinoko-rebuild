@@ -133,7 +133,8 @@ bool initialize(const Configuration& configuration) {
     if (!initialize_input_audio(configuration)) return false;
     if (configuration.ime) { kinoko_ime_initialize(); state.ime_initialized = true; }
     state.statistics_time = timeGetTime();
-    if (configuration.manager) configuration.manager->methods->initialize(configuration.manager);
+    if (configuration.manager && !configuration.manager->methods->initialize(configuration.manager))
+        return false;
     if (configuration.transition) configuration.transition->methods->initialize(configuration.transition);
     state.requested_scene = configuration.initial_scene;
     state.current_scene = -1;
@@ -318,8 +319,9 @@ extern "C" int kinoko_application_run(HINSTANCE instance, int show_command) {
     config.window = window; config.instance = instance;
     config.manager = kinoko::game::create_manager();
     kinoko_application_open_archives();
-    if (!config.manager || !initialize(config)) MessageBoxA(window, kinoko_application_error(), "Error", MB_OK);
+    const bool initialized = config.manager && initialize(config);
+    if (!initialized) MessageBoxA(window, kinoko_application_error(), "Error", MB_OK);
     else message_loop();
     kinoko_application_shutdown();
-    return 0;
+    return initialized ? 0 : 1;
 }

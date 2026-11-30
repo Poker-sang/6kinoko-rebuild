@@ -83,30 +83,34 @@ void glyph(void* r,UINT character,int32_t& width,int32_t& height) {
     auto dc=static_cast<HDC>(record.get(&Renderer::device_context));
     const DWORD size=GetGlyphOutlineA(dc,character,GGO_GRAY4_BITMAP,&metrics,0,nullptr,&transform);
     if(size==GDI_ERROR) return;
-    // 40F3C8 has no zero-height guard. Preserve the recovered operation rather
-    // than inventing space metrics; this path still awaits user validation.
-    const uint32_t pitch=(size/metrics.gmBlackBoxY)&~3u;
-    const int32_t max_x=static_cast<int32_t>(metrics.gmBlackBoxX)+metrics.gmptGlyphOrigin.x+record.get(&Renderer::cursor_x);
-    const int32_t max_y=static_cast<int32_t>(metrics.gmBlackBoxY)+record.get(&Renderer::cursor_y)+record.get(&Renderer::ascent)-metrics.gmptGlyphOrigin.y;
-    if(max_y>=record.get(&Renderer::bound_height)) return;
-    if(max_x>record.get(&Renderer::bound_width)) {
+    const bool has_ink=metrics.gmBlackBoxX && metrics.gmBlackBoxY;
+    const int32_t right=has_ink ? static_cast<int32_t>(metrics.gmBlackBoxX)+metrics.gmptGlyphOrigin.x : metrics.gmCellIncX;
+    const int32_t bound_width=record.get(&Renderer::bound_width);
+    const int32_t bound_height=record.get(&Renderer::bound_height);
+    int32_t max_x=right+record.get(&Renderer::cursor_x);
+    if(max_x>bound_width) {
         if(!record.get(&Renderer::style286)) return;
         record.set(&Renderer::cursor_x,record.get(&Renderer::margin_left)+record.get(&Renderer::edge));
         record.set(&Renderer::cursor_y,record.get(&Renderer::cursor_y)+
             record.get(&Renderer::font_height)+record.get(&Renderer::line_space));
+        max_x=right+record.get(&Renderer::cursor_x);
     }
-    if(size) {
+    const int32_t left=record.get(&Renderer::cursor_x)+metrics.gmptGlyphOrigin.x;
+    const int32_t top=record.get(&Renderer::cursor_y)+record.get(&Renderer::ascent)-metrics.gmptGlyphOrigin.y;
+    const int32_t max_y=top+static_cast<int32_t>(metrics.gmBlackBoxY);
+    if(max_y>=bound_height || max_x>bound_width) return;
+    if(size && has_ink) {
+        const uint32_t pitch=(size/metrics.gmBlackBoxY)&~3u;
         std::vector<unsigned char> bitmap(size);
         GetGlyphOutlineA(dc,character,GGO_GRAY4_BITMAP,&metrics,size,bitmap.data(),&transform);
         const int32_t stride=record.get(&Renderer::stride);
-        auto* output=static_cast<uint32_t*>(record.get(&Renderer::output))+metrics.gmptGlyphOrigin.x+record.get(&Renderer::cursor_x)
-            +stride*(record.get(&Renderer::cursor_y)+record.get(&Renderer::ascent)-metrics.gmptGlyphOrigin.y);
+        auto* output=static_cast<uint32_t*>(record.get(&Renderer::output));
         const auto* gradient=static_cast<uint32_t*>(record.get(&Renderer::gradient));
-        if(gradient) gradient+=record.get(&Renderer::ascent)-metrics.gmptGlyphOrigin.y;
-        for(uint32_t y=0;y<metrics.gmBlackBoxY;++y) {
-            const uint32_t rgb=gradient?gradient[y]:record.get(&Renderer::color);
-            for(uint32_t x=0;x<metrics.gmBlackBoxX;++x)
-                output[y*stride+x]=rgb|((0x0ff00000u*bitmap[y*pitch+x])&0xff000000u);
+        const auto color=record.get(&Renderer::color);
+        for(int32_t y=(std::max)(0,top);y<max_y;++y) {
+            const uint32_t rgb=gradient?gradient[(std::max)(0,y-record.get(&Renderer::cursor_y))]:color;
+            for(int32_t x=(std::max)(0,left);x<max_x;++x)
+                output[y*stride+x]=rgb|((0x0ff00000u*bitmap[(y-top)*pitch+(x-left)])&0xff000000u);
         }
     }
     // FontSession resets accent/ruby before each single-character call, so

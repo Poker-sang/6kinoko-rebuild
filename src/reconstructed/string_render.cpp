@@ -90,8 +90,10 @@ extern "C" int32_t kinoko_string_add_character(KinokoStringLayout* layout,const 
         int32_t width=0,height=0;
         kinoko_string_font_upload(atlas.bytes(&AtlasRecord::renderer), atlas.get(&AtlasRecord::texture), character, atlas.get(&AtlasRecord::cursor_x), atlas.get(&AtlasRecord::cursor_y), &width, &height);
         if(width>=atlas.get(&AtlasRecord::width) || height>=atlas.get(&AtlasRecord::height)) return 0;
+        // Another identical empty page cannot make a skipped glyph fit.
+        if((!width || !height) && !atlas.get(&AtlasRecord::cursor_x) && !atlas.get(&AtlasRecord::cursor_y)) return 0;
         if(atlas.get(&AtlasRecord::cursor_x)+width>=atlas.get(&AtlasRecord::width) ||
-            (!width && atlas.get(&AtlasRecord::height)-atlas.get(&AtlasRecord::row_height)-
+            (!width && atlas.get(&AtlasRecord::row_height)>0 && atlas.get(&AtlasRecord::height)-atlas.get(&AtlasRecord::row_height)-
                 atlas.get(&AtlasRecord::cursor_y)>font_height)) {
             atlas.set(&AtlasRecord::cursor_y,
                 atlas.get(&AtlasRecord::cursor_y)+atlas.get(&AtlasRecord::row_height));

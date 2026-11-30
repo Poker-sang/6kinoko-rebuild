@@ -529,6 +529,10 @@ add_executable(kinoko_bitmap_contract tests/bitmap_contract.cpp src/reconstructe
 target_include_directories(kinoko_bitmap_contract PRIVATE include)
 add_test(NAME bitmap_contract COMMAND kinoko_bitmap_contract)
 
+add_executable(kinoko_string_atlas_contract tests/string_atlas_contract.cpp src/reconstructed/string_render.cpp)
+target_link_libraries(kinoko_string_atlas_contract PRIVATE kinoko_legacy_string)
+add_test(NAME string_atlas_contract COMMAND kinoko_string_atlas_contract)
+
 add_executable(kinoko_texture_store_contract tests/texture_store_contract.cpp)
 target_link_libraries(kinoko_texture_store_contract PRIVATE kinoko_native_methods user32)
 add_test(NAME texture_store_contract COMMAND kinoko_texture_store_contract)
@@ -913,6 +917,7 @@ set(KINOKO_TOOL_TARGETS
     kinoko_texture_binding_contract
     kinoko_texture_image_contract
     kinoko_bitmap_contract
+    kinoko_string_atlas_contract
     kinoko_actor_state_contract kinoko_actor_initialization_contract
     kinoko_map_manager_contract
     kinoko_scene_operations_contract
