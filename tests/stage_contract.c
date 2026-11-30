@@ -58,7 +58,7 @@ static int32_t fixture_pat_tree_put(int32_t manager,int32_t key,int32_t value) {
 }
 
 static int32_t fixture_pat_append_resource(int32_t manager,int32_t handle) {
-    kinoko_animation_add_texture((KinokoActorManager *)(intptr_t)manager,handle);return 1;
+    return kinoko_animation_add_texture((KinokoActorManager *)(intptr_t)manager,handle);
 }
 
 static int32_t fixture_collision_query_rect(int32_t state, int32_t layout,
@@ -2355,7 +2355,7 @@ static int test_shutdown_tree_cleanup(void) {
     int32_t textures[2] = {7, 13}, iteration[3] = {0};
     kinoko_animation_list_construct((void*)(uintptr_t)(PTR(manager)+52));
     KinokoAnimation* animation=kinoko_animation_allocate(2);
-    kinoko_animation_manager_adopt((KinokoActorManager*)manager,-2,animation); // Lookup is populated below.
+    CHECK(kinoko_animation_manager_adopt((KinokoActorManager*)manager,-2,animation)); // Lookup is populated below.
     unsigned char *frames=*(unsigned char**)(intptr_t)(PTR(animation)+8);
     CHECK(animation && frames);
     *(int32_t *)(frames + 244) = PTR(malloc(12));
