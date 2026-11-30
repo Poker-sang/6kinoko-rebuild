@@ -108,7 +108,12 @@ extern "C" HANDLE kinoko_archive_open_entry(const char *path,uint32_t *offset,ui
         if(entry.archive>=archives.size()) return 0;
         *offset=entry.offset;*size=entry.size;
         File file(archives[entry.archive].c_str());if(!file.valid()) return 0;
-        SetFilePointer(file.get(),static_cast<LONG>(entry.offset),nullptr,FILE_BEGIN);
+        // DAT offsets are unsigned 32-bit positions, not signed seek deltas.
+        // A failed seek must not hand a caller the archive header as its entry.
+        LARGE_INTEGER target{}, position{};
+        target.QuadPart=entry.offset;
+        if (!SetFilePointerEx(file.get(),target,&position,FILE_BEGIN) ||
+            position.QuadPart!=target.QuadPart) return 0;
         return file.detach();
     }
     return 0;

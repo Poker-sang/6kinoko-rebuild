@@ -16,6 +16,10 @@ struct TempFile {
 void word(std::vector<uint8_t>& bytes,uint32_t value) {
     for (int i=0;i<4;++i) bytes.push_back(static_cast<uint8_t>(value>>(8*i)));
 }
+int64_t file_position(HANDLE file) {
+    LARGE_INTEGER move{}, position{};
+    return SetFilePointerEx(file,move,&position,FILE_CURRENT) ? position.QuadPart : -1;
+}
 }
 int main() {
     kinoko_archive_initialize();
@@ -77,6 +81,15 @@ int main() {
     string_reader.methods->destroy(&string_reader,0);
     CHECK(string_reader.handle==nullptr);
 
+    // Guarded forward skips use uint32_t distances. Seeking past EOF does not
+    // extend this small fixture, and must not turn a high bit into a rewind.
+    for (const uint32_t distance : std::array<uint32_t,3>{0x7fffffffu,0x80000000u,UINT32_MAX}) {
+        CHECK(kinoko_reader_seek(plain,0,FILE_BEGIN)==0);
+        CHECK(kinoko_reader_seek_relative(plain,distance));
+        CHECK(file_position(plain->handle)==distance);
+    }
+    CHECK(kinoko_reader_seek(plain,0,FILE_BEGIN)==0);
+
     const std::string entry="data/fixture.bin";
     constexpr uint32_t offset=96, length=5;
     std::vector<uint8_t> index; word(index,offset); word(index,length);
@@ -122,6 +135,23 @@ int main() {
     CHECK(std::memcmp(bytes,"HELLO",5)==0 && package!=nullptr);
     CHECK(!kinoko_reader_read(reader,bytes,1));
     CHECK(!kinoko_reader_open(&reader,"data/missing.bin") && reader==nullptr);
+    // Exercise unsigned DAT offsets without allocating or writing a giant
+    // archive: a successful seek beyond this fixture must read EOF, never its
+    // header. Archive registration intentionally permits these out-of-file slots.
+    for (const uint32_t high_offset : std::array<uint32_t,2>{0x80000000u,UINT32_MAX-length}) {
+        CHECK(kinoko_archive_insert("data/high-offset.bin",0,high_offset,length));
+        CHECK(kinoko_reader_open(&reader,"data/high-offset.bin"));
+        auto* high_package=reinterpret_cast<KinokoPackageReader*>(reader);
+        CHECK(high_package->entry_offset==high_offset && high_package->read_position==high_offset);
+        CHECK(file_position(reader->handle)==high_offset);
+        char sentinel='x';
+        CHECK(!kinoko_reader_read(reader,&sentinel,1) && reader->transferred==0 && sentinel=='x');
+        CHECK(kinoko_reader_seek_relative(reader,1) && high_package->read_position==high_offset+1u);
+        CHECK(file_position(reader->handle)==high_offset+1u);
+        CHECK(!kinoko_reader_read_exact(reader,&sentinel,1) && sentinel=='x');
+        CHECK(file_position(reader->handle)==high_offset+1u);
+    }
+    kinoko_reader_close(reader); reader=nullptr;
     kinoko_archive_initialize();
     return 0;
 }

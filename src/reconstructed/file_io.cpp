@@ -72,8 +72,11 @@ uint32_t __fastcall seek_package(KinokoArchiveReader* reader, void*, int32_t dis
     return entry.read_position = position - entry.entry_offset;
 }
 bool seek_absolute(HANDLE file, uint32_t position) {
-    SetLastError(NO_ERROR);
-    return SetFilePointer(file, static_cast<LONG>(position), nullptr, FILE_BEGIN) != INVALID_SET_FILE_POINTER || GetLastError() == NO_ERROR;
+    // Guarded loader positions retain all uint32_t DAT offset bits. This is
+    // separate from the original signed virtual Seek above.
+    LARGE_INTEGER target{}, reached{};
+    target.QuadPart=position;
+    return SetFilePointerEx(file,target,&reached,FILE_BEGIN) && reached.QuadPart==target.QuadPart;
 }
 }
 #define METHOD(name, fn) reinterpret_cast<decltype(KinokoReaderMethods::name)>(fn)
@@ -149,8 +152,9 @@ extern "C" int32_t kinoko_reader_seek_relative(KinokoArchiveReader* reader, uint
         if (!seek_absolute(reader->handle,target)) return 0;
         entry.read_position=target;
     } else {
-        SetLastError(NO_ERROR);
-        if (SetFilePointer(reader->handle,static_cast<LONG>(distance),nullptr,FILE_CURRENT)==INVALID_SET_FILE_POINTER && GetLastError()!=NO_ERROR) return 0;
+        LARGE_INTEGER move{};
+        move.QuadPart=distance;
+        if (!SetFilePointerEx(reader->handle,move,nullptr,FILE_CURRENT)) return 0;
     }
     return 1;
 }

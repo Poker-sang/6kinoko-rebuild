@@ -642,6 +642,11 @@ add_executable(kinoko_act_layer_span_contract tests/act_layer_span_contract.cpp)
 target_include_directories(kinoko_act_layer_span_contract PRIVATE include)
 add_test(NAME act_layer_span_contract COMMAND kinoko_act_layer_span_contract)
 
+add_executable(kinoko_act_script_text_contract tests/act_script_text_contract.cpp)
+target_include_directories(kinoko_act_script_text_contract PRIVATE include "${KINOKO_SQUIRREL2_ROOT}/include")
+target_link_libraries(kinoko_act_script_text_contract PRIVATE kinoko_squirrel_cpp_vm kinoko_legacy_string)
+add_test(NAME act_script_text_contract COMMAND kinoko_act_script_text_contract)
+
 add_executable(kinoko_act_clock_contract tests/act_clock_contract.cpp)
 target_include_directories(kinoko_act_clock_contract PRIVATE include)
 target_compile_options(kinoko_act_clock_contract PRIVATE /O2)
@@ -888,6 +893,7 @@ add_test(NAME input_frame_contract COMMAND kinoko_input_frame_contract)
 
 set(KINOKO_TOOL_TARGETS
     kinoko_map_layer_binding_contract
+    kinoko_act_script_text_contract
     kinoko_map_loading_contract
     kinoko_input_frame_contract
     kinoko_input_copy_contract
