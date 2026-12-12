@@ -4,6 +4,7 @@ extern "C" { KinokoGameMasks kinoko_game_masks{}; }
 #include "kinoko/stage_cleanup.h"
 #include "kinoko/stage_runtime.h"
 #include "kinoko/stage_records.hpp"
+#include "kinoko/legacy_memory.hpp"
 #include "kinoko/act_document.h"
 #include "kinoko/act_document_records.hpp"
 #include "kinoko/act_resource_records.hpp"
@@ -27,6 +28,7 @@ using kinoko::test::allocations_before_failure;
 struct State {
     bool reject = false, replace_runtime = false;
     bool fail_document = false, fail_runtime = false;
+    bool clear_during_delete = false;
     int documents = 0, deletes = 0, runtimes = 0, runtime_deletes = 0;
     KinokoStageOwner *owner = nullptr;
     KinokoActRuntime *latest_runtime = nullptr;
@@ -42,6 +44,12 @@ int32_t __fastcall delete_document(KinokoActDocument *document, void *, int32_t 
         CHECK(!runtime.get(&RuntimeRecord::active_document));
     }
     ++state.deletes;
+    if (state.clear_during_delete) {
+        state.clear_during_delete = false;
+        CHECK(!kinoko_stage_list_value(kinoko_stage_list_first()));
+        auto* sentinel = kinoko_stage_list_end();
+        CHECK(kinoko_clear_global_stages() == kinoko::legacy::address(sentinel));
+    }
     // The real cleanup must re-read owner.runtime after this virtual callback.
     if (state.replace_runtime) {
         auto *replacement = static_cast<KinokoActRuntime *>(std::calloc(1, sizeof(RuntimeRecord)));
@@ -104,7 +112,13 @@ void kinoko_trace_i32(const char *, int32_t) {}
 void kinoko_trace_squirrel_name(const char *, int32_t) {}
 int32_t __fastcall kinoko_act_increment_frame(KinokoActRuntime *, void *) { return 0; }
 int32_t kinoko_act_update_frame(KinokoActRuntime*) { return 0; }
-int32_t kinoko_act_prepare_draw(KinokoActRuntime*) { return 0; }
+int32_t kinoko_act_prepare_draw(KinokoActRuntime* runtime) {
+    CHECK(runtime == state.latest_runtime);
+    kinoko_clear_global_stages();
+    CHECK(kinoko_stage_list_append(nullptr));
+    CHECK(kinoko_stage_list_append(nullptr));
+    return 17;
+}
 int32_t kinoko_act_draw(KinokoActRuntime*, float, float) { return 0; }
 KinokoIntegerMap* kinoko_integer_map_create() { return 0; }
 void kinoko_integer_map_destroy(KinokoIntegerMap*) {}
@@ -155,10 +169,17 @@ int main() {
     state.owner = kinoko_stage_load("published");
     CHECK(state.owner && kinoko_stage_count == 1 && state.deletes == 0);
     CHECK(kinoko_stage_list_value(kinoko_stage_list_first()) == state.owner);
+    state.clear_during_delete = true;
     kinoko_clear_global_stages();
-    CHECK(kinoko_stage_count == 0 && state.deletes == 1 && state.runtime_deletes == 1);
+    CHECK(!state.clear_during_delete && kinoko_stage_count == 0 && state.deletes == 1 && state.runtime_deletes == 1);
     kinoko_clear_global_stages();
     CHECK(state.deletes == 1);
+    reset();
+    state.owner = kinoko_stage_load("clear during preparation");
+    CHECK(state.owner && kinoko_stages_prepare_draw() == 17);
+    CHECK(kinoko_stage_count == 2 && state.deletes == 1 && state.runtime_deletes == 1);
+    CHECK(kinoko_stages_prepare_draw() == 0);
+    kinoko_clear_global_stages();
     kinoko_stage_list_destroy();
     std::puts("PASS: ignored ACT load result, unchanged source borrow, virtual callback and caller/list ownership");
     return 0;

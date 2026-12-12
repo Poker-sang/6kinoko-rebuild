@@ -51,6 +51,7 @@ extern "C" int32_t kinoko_stages_update() {
         return stage_list_identity();
     }
     int32_t result = stage_list_identity();
+    const auto revision = list_revision();
     while (node != kinoko_stage_list_end()) {
         const auto resource = stage_runtime(node);
         if (resource) {
@@ -70,7 +71,8 @@ extern "C" int32_t kinoko_stages_update() {
             result = kinoko_act_update_frame(resource);
             if (trace_index <= 8) kinoko_trace_i32("466050:update-result", result);
         }
-        // Advance after the callback, as in the original traversal.
+        // A callback can empty and repopulate the same list.
+        if (list_revision() != revision) break;
         node = kinoko_stage_list_next(node);
     }
     return result;
@@ -86,9 +88,11 @@ extern "C" int32_t kinoko_stages_prepare_draw() {
     }
     if (!kinoko_stage_list_end()) return 0;
     int32_t result = stage_list_identity();
+    const auto revision = list_revision();
     for (auto node = kinoko_stage_list_first(); node != kinoko_stage_list_end(); node = kinoko_stage_list_next(node)) {
         const auto resource = stage_runtime(node);
         result = resource ? kinoko_act_prepare_draw(resource) : 0;
+        if (list_revision() != revision) break;
     }
     return result;
 }
@@ -103,6 +107,7 @@ extern "C" int32_t kinoko_stages_draw() {
     }
     if (!kinoko_stage_list_end()) return 0;
     int32_t result = stage_list_identity(), index = 0;
+    const auto revision = list_revision();
     for (auto node = kinoko_stage_list_first(); node != kinoko_stage_list_end(); node = kinoko_stage_list_next(node), ++index) {
         const auto resource = stage_runtime(node);
         if (!resource) continue;
@@ -117,6 +122,7 @@ extern "C" int32_t kinoko_stages_draw() {
             if (act) kinoko_trace_squirrel_name("4660c0:act-name", address(kinoko_act_document_name(act)));
         }
         result = kinoko_act_draw(resource, 0.0f, 0.0f);
+        if (list_revision() != revision) break;
     }
     return result;
 }

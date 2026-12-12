@@ -14,6 +14,9 @@ struct KinokoStageOwner {
 };
 struct KinokoActSourceHolder { KinokoActDocument *document; };
 namespace kinoko::stage {
+// Appends preserve iterators, but clearing or replacing the list invalidates them.
+uint32_t list_revision() noexcept;
+
 using OwnerRecord = KinokoStageOwner;
 using SourceHolderRecord = KinokoActSourceHolder;
 using DeleteDocument = int32_t (__thiscall *)(KinokoActDocument *, int32_t flags);

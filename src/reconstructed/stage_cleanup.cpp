@@ -12,6 +12,7 @@
 #include <iterator>
 #include <list>
 #include <new>
+#include <utility>
 
 extern "C" {
 extern void* kinoko_stage_list_slot;
@@ -29,7 +30,10 @@ namespace {
 // Only this file owns the list allocation and sound lookup tree.
 using namespace kinoko::stage;
 StageList* stages() { return static_cast<StageList*>(kinoko_stage_list_slot); }
+uint32_t revision = 0;
+StageList* clearing = nullptr;
 void release_stage_list() {
+    ++revision;
     delete stages();
     kinoko_stage_list_slot = nullptr;
     kinoko_stage_count = 0;
@@ -41,6 +45,8 @@ void release_sound_tree() {
     kinoko_sound_lookup_count = 0;
 }
 }
+
+uint32_t kinoko::stage::list_revision() noexcept { return revision; }
 
 extern "C" void kinoko_stage_owner_destroy(KinokoStageOwner *storage) {
     if (!storage) return;
@@ -88,13 +94,22 @@ extern "C" int32_t kinoko_register_sound_tree_cleanup() {
 
 // 465F70: destroy payloads first, reset the list, then release its nodes.
 extern "C" int32_t kinoko_clear_global_stages() {
-    if (!stages()) return 0;
-    for (auto& entry : *stages()) {
-        kinoko_stage_owner_destroy(entry.owner);
-        entry.owner = nullptr;
+    auto* list = stages();
+    if (!list || list == clearing) return kinoko::legacy::address(list);
+    const auto initial_revision = revision;
+    auto* previous = std::exchange(clearing, list);
+    // Virtual destructors may request another clear. Only this invocation
+    // owns the nodes, and the current owner is no longer available to borrow.
+    for (auto& entry : *list) {
+        kinoko_stage_owner_destroy(std::exchange(entry.owner, nullptr));
+        if (revision != initial_revision) break;
     }
-    stages()->clear();
-    kinoko_stage_count = 0;
+    clearing = previous;
+    if (revision == initial_revision) {
+        ++revision;
+        list->clear();
+        kinoko_stage_count = 0;
+    }
     return kinoko::legacy::address(kinoko_stage_list_slot);
 }
 
@@ -109,6 +124,7 @@ extern "C" int32_t kinoko_clear_global_sound() {
 }
 
 extern "C" void kinoko_stage_list_construct() {
+    ++revision;
     kinoko_stage_list_slot = kinoko::legacy::try_new<StageList>();
     kinoko_stage_count = 0;
 }
