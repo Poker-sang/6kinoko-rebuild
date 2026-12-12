@@ -149,21 +149,19 @@ extern "C" void kinoko_copy_act_callback(struct SQVM* id, void* script, int32_t 
     }
     kinoko_sqrat_release_pair((struct SQVM *)(intptr_t)(id), pair);
 }
-extern "C" int32_t kinoko_bind_act_resource_root(void* resource, struct SQVM* id, const int32_t* pair) {
-    if (!resource || !id || !pair) return 0;
+extern "C" int32_t kinoko_bind_act_resource_root(void* resource, SQVM* vm, const int32_t* pair) {
+    if (!resource || !vm || !pair) return 0;
     auto incoming = read<HSQOBJECT>(pair);
     if (incoming._type != OT_TABLE || !data_bits(incoming)) return 0;
-    auto vm = id;
     auto* storage = bytes(resource) + resource_root_offset;
     auto previous = read<ResourceRoot>(storage);
-    // Snapshot and acquire BEFORE release: pair may be this resource's own root
-    // and that root may have its last live handle in the resource.
+    // Acquire first for self-binding. The old VM may use a different reference table.
     sq_addref(vm, &incoming);
-    if ((previous.root._type & SQOBJECT_REF_COUNTED) && data_bits(previous.root))
-        sq_release(vm, &previous.root);
-    write(storage, ResourceRoot{id, incoming});
+    if (previous.vm && (previous.root._type & SQOBJECT_REF_COUNTED) && data_bits(previous.root))
+        sq_release(previous.vm, &previous.root);
+    write(storage, ResourceRoot{vm, incoming});
     kinoko_trace_i32("450e30:root-resource", address(resource));
-    kinoko_trace_i32("450e30:root-vm", address(id));
+    kinoko_trace_i32("450e30:root-vm", address(vm));
     return 1;
 }
 static int32_t execute_embedded_act_script(struct SQVM* id, void* script, const int32_t* environment, int runs) {

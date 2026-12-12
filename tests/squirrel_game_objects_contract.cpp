@@ -83,13 +83,24 @@ void resource_roots(HSQUIRRELVM vm) {
     table.push(); sq_weakref(vm,-1); weak.capture(); sq_pop(vm,1);
     std::array<unsigned char,180> storage; storage.fill(0xa7);
     auto* resource=storage.data()+1; // Deliberately unaligned legacy storage.
-    store(resource+152,address(vm)); store(resource+156,empty());
-    require(kinoko_bind_act_resource_root((void*)(uintptr_t)(address(resource)), (struct SQVM*)(uintptr_t)(address(vm)), table.data())==1,"bind resource root");
+    store(resource+152,vm); store(resource+156,empty());
+    require(kinoko_bind_act_resource_root(resource, vm, table.data()),"bind resource root");
     destroy(table); // The resource is now the table's only strong owner.
-    require(kinoko_bind_act_resource_root((void*)(uintptr_t)(address(resource)), (struct SQVM*)(uintptr_t)(address(vm)), reinterpret_cast<int32_t*>(resource+156))==1,"self-rebinding retains last root");
+    require(kinoko_bind_act_resource_root(resource, vm, reinterpret_cast<int32_t*>(resource+156)),"self-rebinding retains last root");
     weak.push(); require(SQ_SUCCEEDED(sq_getweakrefval(vm,-1)) && sq_gettype(vm,-1)==OT_TABLE,"self-bind does not invalidate weakref"); sq_pop(vm,2);
-    auto value=load<HSQOBJECT>(resource+156); sq_release(vm,&value); store(resource+156,empty());
-    weak.push(); sq_getweakrefval(vm,-1); require(sq_gettype(vm,-1)==OT_NULL,"last root releases table"); sq_pop(vm,2);
+    std::unique_ptr<SQVM, decltype(&sq_close)> other(kinoko_sq_open(64), sq_close);
+    require(other != nullptr, "open independent VM");
+    Pair replacement(other.get());
+    sq_newtable(other.get()); replacement.capture();
+    require(kinoko_bind_act_resource_root(resource, other.get(), replacement.data()), "replace root across VMs");
+    weak.push(); sq_getweakrefval(vm,-1);
+    require(sq_gettype(vm,-1)==OT_NULL,"old VM releases its last root");
+    sq_pop(vm,2);
+    destroy(replacement);
+    auto value = load<HSQOBJECT>(resource+156);
+    require(load<SQVM*>(resource+152) == other.get() && value._type == OT_TABLE &&
+            sq_release(other.get(), &value) == SQTrue, "new VM owns the replacement root");
+    store(resource+156,empty());
     for (size_t i=0;i<storage.size();++i) if(i<153 || i>=165) require(storage[i]==0xa7,"resource root canaries");
 }
 void callbacks(HSQUIRRELVM vm) {
