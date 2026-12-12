@@ -3,21 +3,31 @@
 #include "kinoko/legacy_memory.hpp"
 #include "kinoko/actor_records.hpp"
 #include <windows.h>
-#include <list>
-#include <vector>
+#include <cstdlib>
 #include <memory>
-#include <stdexcept>
-
+#include <new>
+#include <vector>
 
 namespace {
-
-using kinoko::legacy::pointer;
-using kinoko::legacy::address;
+constexpr uint32_t max_slots = 1u << 16;
+constexpr uint32_t slot_mask = max_slots - 1;
+struct Slot {
+    KinokoActor* actor;
+    uint32_t generation;
+    uint32_t next_free = max_slots;
+};
 struct Pool {
-    std::vector<KinokoActor *> actors;
-    std::vector<uint32_t> generations;
-    std::list<uint32_t> free_slots;
+    std::vector<Slot> slots;
+    uint32_t first_free = max_slots;
     uint32_t generation = 0;
+
+    KinokoActor* lookup(uint32_t handle) const noexcept {
+        const auto index = handle & slot_mask;
+        const auto expected = handle >> 16;
+        if (!expected || index >= slots.size()) return nullptr;
+        const auto& slot = slots[index];
+        return slot.generation == expected ? slot.actor : nullptr;
+    }
 };
 struct PoolHost {
     const void *methods;
@@ -38,7 +48,7 @@ struct Lock {
     ~Lock() { LeaveCriticalSection(section); }
 };
 void destroy_actor(KinokoActor *actor, unsigned char flags) {
-    using Delete = int32_t (__thiscall *)(void*, unsigned char);
+    using Delete = KinokoActor* (__thiscall *)(KinokoActor*, unsigned char);
     auto method = kinoko::legacy::load<Delete>(kinoko::actor::ActorView(actor).get(&kinoko::actor::ActorRecord::vtable));
     method(actor, flags);
 }
@@ -46,88 +56,85 @@ void destroy_actor(KinokoActor *actor, unsigned char flags) {
 
 extern "C" KinokoActorPool *kinoko_actor_pool_construct(KinokoActorPool *receiver) {
     if (!receiver) return nullptr;
-    auto* manager = receiver;
     auto state = std::make_unique<Pool>();
-    InitializeCriticalSection(reinterpret_cast<CRITICAL_SECTION *>(host(manager).bytes(&PoolHost::lock)));
-    host(manager).set(&PoolHost::methods,static_cast<const void *>(kinoko_actor_pool_methods()));
-    host(manager).set(&PoolHost::state,state.release());
+    const auto view = host(receiver);
+    InitializeCriticalSection(reinterpret_cast<CRITICAL_SECTION*>(view.bytes(&PoolHost::lock)));
+    view.set(&PoolHost::methods, kinoko_actor_pool_methods());
+    view.set(&PoolHost::state, state.release());
     return receiver;
 }
 
 // Original 46AB10: publish the packed handle before constructing a new Actor;
 // reuse the most recently retired slot, updating its generation before reset.
-extern "C" KinokoActor *kinoko_actor_pool_acquire(KinokoActorPool *receiver, uint32_t *output) {
-    if (!receiver || !output) return nullptr;
-    auto* manager = receiver;
+extern "C" KinokoActor* kinoko_actor_pool_acquire(KinokoActorPool* manager, uint32_t* output) {
+    if (!manager || !output) return nullptr;
     Lock lock(manager);
     auto& state = pool(manager);
-    const bool fresh = state.free_slots.empty();
-    const auto slot = fresh ? static_cast<uint32_t>(state.actors.size()) : state.free_slots.back();
-    if (++state.generation > 0xffffu) state.generation = 1;
-    *output=(slot&0xffffu)|(state.generation<<16);
-    if (fresh) {
-        kinoko::legacy::Allocation<void> storage(std::malloc(sizeof(kinoko::actor::ActorRecord)));
-        if (!storage) throw std::bad_alloc();
-        auto *actor = kinoko_actor_construct(static_cast<KinokoActor *>(storage.get()));
-        state.actors.push_back(actor);
-        storage.release(); // ownership passes to the pool, including if the next push throws
-        state.generations.push_back(state.generation);
+    auto index = state.first_free;
+    if (index == max_slots) {
+        *output = 0;
+        if (state.slots.size() >= max_slots) return nullptr;
+        index = static_cast<uint32_t>(state.slots.size());
+        kinoko::legacy::Allocation<KinokoActor> storage(
+            static_cast<KinokoActor*>(std::malloc(sizeof(kinoko::actor::ActorRecord))));
+        if (!storage) return nullptr;
+        try {
+            state.slots.push_back({storage.get(), 0});
+        } catch (const std::bad_alloc&) {
+            return nullptr;
+        }
+        storage.release();
     } else {
-        state.free_slots.pop_back();
-        state.generations.at(slot) = state.generation;
-        const auto actor = state.actors.at(slot);
-        if (actor) kinoko_actor_construct(actor);
+        state.first_free = state.slots[index].next_free;
     }
-    return state.actors.at(slot);
+    if (++state.generation > slot_mask) state.generation = 1;
+    auto& slot = state.slots[index];
+    slot.generation = state.generation;
+    *output = index | (slot.generation << 16);
+    return kinoko_actor_construct(slot.actor);
 }
 
-
-// Virtual receivers and results retain their native pointer types.
 extern "C" KinokoActor* __fastcall kinoko_method_lookup_actor(KinokoActorPool* manager, void*, uint32_t handle) {
-    auto* receiver = manager;
-    Lock lock(receiver);
-    auto& state = pool(receiver);
-    const uint32_t slot = handle & 0xffffu;
-    if (slot >= state.generations.size() || state.generations[slot] != (handle >> 16)) return 0;
-    return state.actors.at(slot);
+    if (!manager) return nullptr;
+    Lock lock(manager);
+    return pool(manager).lookup(handle);
 }
 
-extern "C" int32_t kinoko_actor_pool_retire(KinokoActorPool *receiver, uint32_t handle) {
-    if (!receiver) return 0;
-    auto* manager = receiver;
+extern "C" int32_t kinoko_actor_pool_retire(KinokoActorPool* manager, uint32_t handle) {
+    if (!manager) return 0;
     Lock lock(manager);
     auto& state = pool(manager);
-    const uint32_t slot = handle & 0xffffu;
-    // The original assumes an in-range handle here. Reject invalid external
-    // indices instead of reading beyond native vector storage.
-    if (slot >= state.generations.size() || state.generations[slot] != (handle >> 16)) return 0;
-    state.generations[slot] = 0;
-    destroy_actor(state.actors.at(slot), 0);
-    if (state.free_slots.size() == 0x3ffffffeu) throw std::length_error("list<T> too long");
-    state.free_slots.push_back(slot);
-    return 1; // native callers ignore the original unspecified unlock result
+    auto* actor = state.lookup(handle);
+    if (!actor) return 0;
+    const auto index = handle & slot_mask;
+    state.slots[index].generation = 0;
+    // Release hooks may reenter the pool and grow the vector. The slot is
+    // invalid during destruction and becomes reusable only on return.
+    destroy_actor(actor, 0);
+    state.slots[index].next_free = state.first_free;
+    state.first_free = index;
+    return 1;
 }
-
 
 extern "C" int32_t __fastcall kinoko_method_actor_pool_count(KinokoActorPool* manager, void*) {
-    return static_cast<int32_t>(pool(manager).actors.size());
+    if (!manager) return 0;
+    Lock lock(manager);
+    return static_cast<int32_t>(pool(manager).slots.size());
 }
 extern "C" KinokoActorPool* __fastcall kinoko_method_actor_pool_base_delete(KinokoActorPool* manager, void*, unsigned char flags) {
-    auto* receiver = manager;
-    host(receiver).set(&PoolHost::methods,static_cast<const void *>(kinoko_actor_pool_base_methods()));
-    if (flags & 1) std::free(receiver);
+    host(manager).set(&PoolHost::methods, kinoko_actor_pool_base_methods());
+    if (flags & 1) std::free(manager);
     return manager;
 }
 extern "C" KinokoActorPool* __fastcall kinoko_method_actor_pool_delete(KinokoActorPool* manager, void*, unsigned char flags) {
-    auto* receiver = manager;
-    auto* state = host(receiver).get(&PoolHost::state);
-    // 46A450 visits every allocated slot, including recycled ones, before
-    // destroying the lock, free-list, generations, and actor-pointer vector.
-    for (size_t index = 0; index < state->actors.size(); ++index)
-        if (const auto actor = state->actors[index]) destroy_actor(actor, 1);
-    DeleteCriticalSection(reinterpret_cast<CRITICAL_SECTION *>(host(receiver).bytes(&PoolHost::lock)));
+    const auto view = host(manager);
+    auto* state = view.get(&PoolHost::state);
+    // 46A450 visits every allocated slot, including recycled ones.
+    for (size_t index = 0; index < state->slots.size(); ++index)
+        destroy_actor(state->slots[index].actor, 1);
+    DeleteCriticalSection(reinterpret_cast<CRITICAL_SECTION*>(view.bytes(&PoolHost::lock)));
     delete state;
-    host(receiver).set(&PoolHost::state,static_cast<Pool *>(nullptr));
+    view.set(&PoolHost::state, static_cast<Pool*>(nullptr));
     return kinoko_method_actor_pool_base_delete(manager, nullptr, flags);
 }
 

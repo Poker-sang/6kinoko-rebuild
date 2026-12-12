@@ -5809,31 +5809,39 @@ static int32_t __fastcall pool_actor_delete_probe(int32_t actor, void *unused, u
     return actor;
 }
 static int test_actor_handle_lookup(void) {
-    int32_t manager[20]={0}, first=0, second=0, reused=0;
-    int32_t probe=PTR(&pool_actor_delete_probe), a, b;
-    int32_t value=0x11223344,node;
-    CHECK((int32_t)(intptr_t)(kinoko_actor_pool_construct((KinokoActorPool *)(intptr_t)(PTR(manager))))==PTR(manager));
-    a=(int32_t)(intptr_t)(kinoko_actor_pool_request((KinokoActorPool *)(intptr_t)(PTR(manager)), (uint32_t *)(intptr_t)(PTR(&first))));
-    b=(int32_t)(intptr_t)(kinoko_actor_pool_request((KinokoActorPool *)(intptr_t)(PTR(manager)), (uint32_t *)(intptr_t)(PTR(&second))));
-    CHECK(a && b && a!=b && first==0x10000 && second==0x20001);
-    CHECK(kinoko_call_thiscall0_result(manager,(void*)kinoko_actor_pool_methods_storage.count)==2);
-    CHECK(kinoko_call_thiscall1_result(manager,(void*)kinoko_actor_pool_methods_storage.lookup,first)==a);
-    CHECK(kinoko_call_thiscall1_result(manager,(void*)kinoko_actor_pool_methods_storage.lookup,second)==b);
-    CHECK(kinoko_call_thiscall1_result(manager,(void*)kinoko_actor_pool_methods_storage.lookup,0x20000)==0);
-    CHECK(kinoko_call_thiscall1_result(manager,(void*)kinoko_actor_pool_methods_storage.lookup,0x20002)==0);
-    *(int32_t*)(intptr_t)a=PTR(&probe);*(int32_t*)(intptr_t)b=PTR(&probe);
-    kinoko_actor_pool_retire((KinokoActorPool *)(intptr_t)(PTR(manager)), first);
-    kinoko_actor_pool_retire((KinokoActorPool *)(intptr_t)(PTR(manager)), second);
-    CHECK(pool_retire_calls==2);
-    CHECK(kinoko_method_lookup_actor((KinokoActorPool*)(uintptr_t)(PTR(manager)), NULL, first)==0);
-    CHECK(kinoko_method_lookup_actor((KinokoActorPool*)(uintptr_t)(PTR(manager)), NULL, second)==0);
-    kinoko_actor_pool_retire((KinokoActorPool *)(intptr_t)(PTR(manager)), second);CHECK(pool_retire_calls==2);
-    CHECK((int32_t)(intptr_t)(kinoko_actor_pool_request((KinokoActorPool *)(intptr_t)(PTR(manager)), (uint32_t *)(intptr_t)(PTR(&reused))))==b && reused==0x30001);
-    CHECK((int32_t)(intptr_t)(kinoko_actor_pool_request((KinokoActorPool *)(intptr_t)(PTR(manager)), (uint32_t *)(intptr_t)(PTR(&reused))))==a && reused==0x40000);
-    CHECK(kinoko_call_thiscall0_result(manager,(void*)kinoko_actor_pool_methods_storage.count)==2);
-    *(int32_t*)(intptr_t)a=PTR(&probe);*(int32_t*)(intptr_t)b=PTR(&probe);
-    CHECK(kinoko_call_thiscall1_result(manager,(void*)kinoko_actor_pool_methods_storage.destroy,0)==PTR(manager));
-    CHECK(pool_delete_calls==2 && manager[0]==PTR(&kinoko_actor_pool_base_methods_storage) && manager[1]==0);
+    int32_t manager[20] = {0};
+    KinokoActorPool *pool = (KinokoActorPool *)manager;
+    uint32_t first = 0, second = 0, reused = 0;
+    int32_t probe = PTR(&pool_actor_delete_probe);
+    CHECK(kinoko_actor_pool_construct(pool) == pool);
+    KinokoActor *a = kinoko_actor_pool_request(pool, &first);
+    KinokoActor *b = kinoko_actor_pool_request(pool, &second);
+    CHECK(a && b && a != b && first == 0x10000 && second == 0x20001);
+    CHECK(kinoko_call_thiscall0_result(manager, (void*)kinoko_actor_pool_methods_storage.count) == 2);
+    CHECK(kinoko_call_thiscall1_result(manager, (void*)kinoko_actor_pool_methods_storage.lookup, first) == PTR(a));
+    CHECK(kinoko_call_thiscall1_result(manager, (void*)kinoko_actor_pool_methods_storage.lookup, second) == PTR(b));
+    CHECK(!kinoko_call_thiscall1_result(manager, (void*)kinoko_actor_pool_methods_storage.lookup, 0x20000));
+    CHECK(!kinoko_call_thiscall1_result(manager, (void*)kinoko_actor_pool_methods_storage.lookup, 0x20002));
+    *(int32_t*)a = PTR(&probe);
+    *(int32_t*)b = PTR(&probe);
+    CHECK(kinoko_actor_pool_retire(pool, first));
+    CHECK(kinoko_actor_pool_retire(pool, second));
+    CHECK(pool_retire_calls == 2);
+    CHECK(!kinoko_method_lookup_actor(pool, NULL, first));
+    CHECK(!kinoko_method_lookup_actor(pool, NULL, second));
+    CHECK(!kinoko_actor_pool_retire(pool, second));
+    // Generation zero marks a retired slot, even when its index is nonzero.
+    CHECK(!kinoko_method_lookup_actor(pool, NULL, 0) && !kinoko_method_lookup_actor(pool, NULL, 1));
+    CHECK(!kinoko_actor_pool_retire(pool, 0) && !kinoko_actor_pool_retire(pool, 1));
+    CHECK(pool_retire_calls == 2);
+    CHECK(kinoko_actor_pool_request(pool, &reused) == b && reused == 0x30001);
+    CHECK(!kinoko_actor_pool_retire(pool, second));
+    CHECK(kinoko_actor_pool_request(pool, &reused) == a && reused == 0x40000);
+    CHECK(kinoko_call_thiscall0_result(manager, (void*)kinoko_actor_pool_methods_storage.count) == 2);
+    *(int32_t*)a = PTR(&probe);
+    *(int32_t*)b = PTR(&probe);
+    CHECK(kinoko_call_thiscall1_result(manager, (void*)kinoko_actor_pool_methods_storage.destroy, 0) == PTR(manager));
+    CHECK(pool_delete_calls == 2 && manager[0] == PTR(&kinoko_actor_pool_base_methods_storage) && manager[1] == 0);
     return 0;
 }
 
