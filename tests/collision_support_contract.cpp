@@ -3,6 +3,7 @@
 #include "kinoko/actor_records.hpp"
 #include "kinoko/actor_methods.h"
 #include "kinoko/collision_records.hpp"
+#include "kinoko/map_collision.h"
 #include "kinoko/map_layout_records.hpp"
 #include "kinoko/map_manager_records.hpp"
 #include "kinoko/map_containers.h"
@@ -156,6 +157,11 @@ int main() {
     count=0;
     CHECK(kinoko_collision_query_actor_map(fixture.collision(),fixture.layouts[8],actor(fixture.rider),8,&count));
     CHECK(count==2 && fixture.state.hits.begin[0].layout==&pair[0] && fixture.state.hits.begin[1].layout==&pair[1]);
+    const auto hits = fixture.state.hits;
+    int32_t invalid_count = -1;
+    CHECK(!kinoko_map_collision_append(fixture.collision(), &invalid_count, chip.bytes, pair, 0));
+    CHECK(invalid_count == -1 && fixture.state.hits.begin == hits.begin && fixture.state.hits.end == hits.end);
+    CHECK(hits.begin[0].layout == &pair[0] && hits.begin[1].layout == &pair[1]);
     CHECK(fixture.rider.chip_cache_storage==event_cache);
     kinoko::map::ManagerRecord events{};
     auto* manager = reinterpret_cast<KinokoMapManager*>(&events);
