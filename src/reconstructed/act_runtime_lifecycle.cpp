@@ -125,9 +125,9 @@ extern "C" KinokoActRuntime *kinoko_act_runtime_initialize(
 extern "C" void kinoko_act_runtime_dispose(KinokoActRuntime *storage) {
     if (!storage) return;
     const auto view = runtime(storage);
-    const auto vm = view.get(&RuntimeRecord::vm);
     kinoko_act_end_stage(storage, nullptr);
-    auto environment = kinoko::script::pair::read(object_bytes(view));
+    auto* vm = view.get(&RuntimeRecord::vm);
+    const auto environment = kinoko::script::pair::read(object_bytes(view));
     const kinoko::legacy::StringView name(view.bytes(&RuntimeRecord::name));
     if (vm && sq_type(environment) == OT_TABLE && name.length()) {
         const auto top = sq_gettop(vm);
@@ -151,9 +151,11 @@ extern "C" void kinoko_act_runtime_dispose(KinokoActRuntime *storage) {
     const auto act = view.get(&RuntimeRecord::active_document);
     kinoko::act::delete_document(act);
     view.set(&RuntimeRecord::active_document, static_cast<KinokoActDocument *>(nullptr));
-    environment = kinoko::script::pair::read(object_bytes(view));
-    if (vm && (sq_type(environment) & SQOBJECT_REF_COUNTED))
-        kinoko::script::pair::release(vm, object_bytes(view));
+    // The virtual destructor can rebind the environment to another VM.
+    auto* owner = view.get(&RuntimeRecord::vm);
+    auto current = kinoko::script::pair::read(object_bytes(view));
+    if (owner && (sq_type(current) & SQOBJECT_REF_COUNTED))
+        sq_release(owner, &current);
     kinoko::script::pair::reset(object_bytes(view));
     view.set(&RuntimeRecord::vm, static_cast<HSQUIRRELVM>(nullptr));
 }
