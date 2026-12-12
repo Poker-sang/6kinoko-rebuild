@@ -83,15 +83,9 @@ struct LayerPublicationRecord {
     unsigned char name[24];
 };
 static_assert(offsetof(LayerPublicationRecord, name) == 112);
-struct ScriptPublicationRecord {
-    unsigned char unknown0[64];
-    unsigned char path[24];
-};
-static_assert(offsetof(ScriptPublicationRecord, path) == 64);
 using ActPublicationView = kinoko::native::RecordView<ActPublicationRecord>;
 using ResourcePublicationView = kinoko::native::RecordView<ResourcePublicationRecord>;
 using LayerPublicationView = kinoko::native::RecordView<LayerPublicationRecord>;
-using ScriptPublicationView = kinoko::native::RecordView<ScriptPublicationRecord>;
 
 struct PropertyAccess {
     int32_t (*get)(SQVM*);
@@ -201,6 +195,27 @@ bool can_publish_class(SQVM* vm, void* root) {
     const auto receiver = kinoko::act::LayerObjectView(root).get(&kinoko::act::LayerObjectRecord::value);
     return (receiver[0] == OT_TABLE || receiver[0] == OT_CLASS) && receiver[1];
 }
+
+// Temporary Sqrat handles own VM references, including while a script throws.
+class LocalRoot {
+    kinoko::act::LayerObjectRecord storage_{};
+    void* const root_;
+public:
+    explicit LocalRoot(SQVM* vm) : root_(kinoko_sqrat_root_construct(&storage_, vm)) {}
+    ~LocalRoot() { kinoko_sqrat_object_release(root_); }
+    LocalRoot(const LocalRoot&) = delete;
+    LocalRoot& operator=(const LocalRoot&) = delete;
+    void* get() const { return root_; }
+};
+
+struct LocalPair {
+    SQVM* vm;
+    int32_t value[2] = {OT_NULL, 0};
+    explicit LocalPair(SQVM* vm) : vm(vm) {}
+    ~LocalPair() { kinoko_sqrat_release_pair(vm, value); }
+    LocalPair(const LocalPair&) = delete;
+    LocalPair& operator=(const LocalPair&) = delete;
+};
 
 // Both lookup and creation return an external reference. Creation also leaves
 // the class on the VM stack until all members have been registered.
@@ -370,11 +385,8 @@ namespace {
 template<class Publish>
 int32_t register_root_class(SQVM* machine, Publish publish) {
     if (!machine) return static_cast<int32_t>(E_INVALIDARG);
-    kinoko::act::LayerObjectRecord root{};
-    if (!kinoko_sqrat_root_construct(&root, machine)) return static_cast<int32_t>(E_FAIL);
-    const bool published = publish(machine, &root);
-    kinoko_sqrat_object_release(&root);
-    return published ? 0 : static_cast<int32_t>(E_FAIL);
+    LocalRoot root(machine);
+    return root.get() && publish(machine, root.get()) ? 0 : static_cast<int32_t>(E_FAIL);
 }
 } // namespace
 
@@ -914,10 +926,11 @@ namespace {
 // insert is unique; re-registering an environment does not replace its owner.
 std::map<int32_t, void*> act_script_owners;
 void refresh_act_script_callbacks(SQVM* vm, void* script, const int32_t *environment) {
+    using kinoko::act::ScriptStorageRecord;
     kinoko::act::LayerObjectRecord wrapper{kinoko_sqrat_object_vtable(), vm, {environment[0], environment[1]}, 0, {}};
-    kinoko_copy_act_callback(vm, (void*)(uintptr_t)(script), 4, (void*)(&wrapper), "Init");
-    kinoko_copy_act_callback(vm, (void*)(uintptr_t)(script), 24, (void*)(&wrapper), "Update");
-    kinoko_copy_act_callback(vm, (void*)(uintptr_t)(script), 44, (void*)(&wrapper), "OnCreate");
+    kinoko_copy_act_callback(vm, script, offsetof(ScriptStorageRecord, initialize), &wrapper, "Init");
+    kinoko_copy_act_callback(vm, script, offsetof(ScriptStorageRecord, update), &wrapper, "Update");
+    kinoko_copy_act_callback(vm, script, offsetof(ScriptStorageRecord, on_create), &wrapper, "OnCreate");
 }
 }
 
@@ -1610,8 +1623,8 @@ int32_t kinoko_publish_act_resource_pairs(
 }
 
 namespace {
-// Own the three temporary Sqrat references across cloning and registration,
-// as 450A56..450D61 does. Native ACTs/layers/resources remain borrowed here.
+// The three temporary Sqrat references are released in reverse order.
+// Native ACTs/layers/resources remain borrowed here.
 struct StageTables {
     SQVM *vm;
     kinoko::act::LayerObjectRecord act{}, global{}, resources{};
@@ -1621,6 +1634,8 @@ struct StageTables {
             object->vm = machine; object->value[0] = static_cast<int32_t>(OT_NULL);
         }
     }
+    StageTables(const StageTables&) = delete;
+    StageTables& operator=(const StageTables&) = delete;
     ~StageTables() {
         for (auto *object : {&resources, &global, &act})
             kinoko_sqrat_release_pair(vm, object->value.data());
@@ -1781,14 +1796,15 @@ int32_t kinoko_begin_stage_this(KinokoActRuntime* resource_ptr, int32_t stage) {
                 kinoko_trace_i32("450950:layer-count", layer_count);
                 kinoko_register_act_script(DocumentView(act).bytes(&DocumentRecord::script), &tables.global);
                 auto* source = runtime.get(&RuntimeRecord::source_holder)->document;
-                kinoko_execute_act_callback(DocumentView(source).bytes(&DocumentRecord::script), 4, "act:callback-init");
+                kinoko_execute_act_callback(DocumentView(source).bytes(&DocumentRecord::script),
+                                            offsetof(ScriptStorageRecord, initialize), "act:callback-init");
                 for (int32_t index = 0;; ++index) {
                     const DocumentView current(runtime.get(&RuntimeRecord::active_document));
                     const auto layers = current.get(&DocumentRecord::layers);
                     if (!ordered_layers(layers) || index >= layer_distance(layers)) break;
                     auto* layer = layer_at(layers, index);
                     auto* script = layer ? LayerStorageView(layer).bytes(&LayerStorageRecord::script) : nullptr;
-                    kinoko_execute_act_callback(script, 4, "act:layer-callback-init");
+                    kinoko_execute_act_callback(script, offsetof(ScriptStorageRecord, initialize), "act:layer-callback-init");
                 }
             }
         }
@@ -1808,152 +1824,93 @@ int32_t kinoko_begin_stage_this(KinokoActRuntime* resource_ptr, int32_t stage) {
     return result;
 }
 
-int32_t kinoko_root_table_register_resource(void* root_object,
-                                                    KinokoActRuntime* resource_ptr)
-{
-    int32_t act_pair[2] = { static_cast<int32_t>(OT_NULL), 0 };
-    int32_t global_pair[2] = { static_cast<int32_t>(OT_NULL), 0 };
-    int32_t resource_pair[2] = { static_cast<int32_t>(OT_NULL), 0 };
-    int32_t player_pair[2] = { static_cast<int32_t>(OT_NULL), 0 };
-    KinokoActSourceHolder* holder;
-    KinokoActDocument* act;
-    ActPublicationView act_view(nullptr);
-    const char *act_name;
-    const char *script_path;
-    kinoko::act::LayerObjectRecord global_object{(const void*)(uintptr_t)(0), (SQVM*)(uintptr_t)(0), {static_cast<int32_t>(OT_NULL), 0}, 1, {}};
-    void* script_ptr;
-    int32_t result = 0;
-    SQVM* vm;
-
-    if (root_object == 0 || resource_ptr == 0)
-        return 0;
-    vm = kinoko::act::LayerObjectView(root_object).get(&kinoko::act::LayerObjectRecord::vm);
-    if (vm == 0)
-        return 0;
+int32_t kinoko_root_table_register_resource(void* root_object, KinokoActRuntime* resource) {
+    using namespace kinoko::act;
+    if (!root_object || !resource) return 0;
+    const LayerObjectView root(root_object);
+    auto* vm = root.get(&LayerObjectRecord::vm);
+    if (!vm) return 0;
     kinoko_trace_i32("450f30:root", address(root_object));
-    kinoko_trace_i32("450f30:resource", address(resource_ptr));
+    kinoko_trace_i32("450f30:resource", address(resource));
     kinoko_trace_i32("450f30:vm", address(vm));
 
-    do {
-    if (!kinoko_bind_act_resource_root((void*)(uintptr_t)(resource_ptr), vm, reinterpret_cast<const int32_t*>(kinoko::act::LayerObjectView(root_object).bytes(&kinoko::act::LayerObjectRecord::value)))) {
+    if (!kinoko_bind_act_resource_root(resource, vm, root.get(&LayerObjectRecord::value).data())) {
         kinoko_trace("450f30:root-bind-failed");
-        break;
+        return 0;
     }
-    if (!kinoko_publish_cact_resource2d_class(vm, (void*)(uintptr_t)(address(root_object)))) {
+    if (!kinoko_publish_cact_resource2d_class(vm, root_object)) {
         kinoko_trace("450f30:resource2d-class-failed");
-        break;
+        return 0;
     }
-    holder = kinoko::native::RecordView<kinoko::act::RuntimeRecord>(resource_ptr).get(&kinoko::act::RuntimeRecord::source_holder);
-    act = holder ? holder->document : nullptr;
-    if (act == 0)
-        break;
-    act_view = ActPublicationView(act);
-    act_name = kinoko_string_data(act_view.bytes(&ActPublicationRecord::name));
-    if (act_name == nullptr || *act_name == 0)
-        break;
-    /* 451022..45104A retains the registration key for 4513F0 teardown. */
-    kinoko_string_assign_cstr(reinterpret_cast<int32_t*>(kinoko::native::RecordView<kinoko::act::RuntimeRecord>(resource_ptr).bytes(&kinoko::act::RuntimeRecord::name)), act_name);
-    kinoko_trace_squirrel_name("450f30:act-name", address(act_name));
+    const kinoko::native::RecordView<RuntimeRecord> runtime(resource);
+    auto* holder = runtime.get(&RuntimeRecord::source_holder);
+    if (!holder || !holder->document) return 0;
+    const DocumentView document(holder->document);
+    const auto* name = kinoko_string_data(document.bytes(&DocumentRecord::name));
+    if (!name || !*name) return 0;
+    // Retain the registration key for teardown.
+    kinoko_string_assign_cstr(runtime.bytes(&RuntimeRecord::name), name);
+    kinoko_trace_squirrel_name("450f30:act-name", address(name));
 
+    StageTables tables(vm);
+    auto* act = tables.act.value.data();
+    auto* global = tables.global.value.data();
+    auto* resources = tables.resources.value.data();
     if (!kinoko_publish_cact_layer_class(vm, root_object) ||
         !kinoko_publish_acting_player_class(vm, root_object) ||
-        !kinoko_sqrat_new_table(vm, act_pair) ||
-        !kinoko_sqrat_set_pair(vm, reinterpret_cast<const int32_t*>(kinoko::act::LayerObjectView(root_object).bytes(&kinoko::act::LayerObjectRecord::value)), act_name, act_pair) ||
-        !kinoko_sqrat_new_table(vm, global_pair) ||
-        !kinoko_sqrat_new_table(vm, resource_pair))
-        break;
+        !kinoko_sqrat_new_table(vm, act) ||
+        !kinoko_sqrat_set_pair(vm, root.get(&LayerObjectRecord::value).data(), name, act) ||
+        !kinoko_sqrat_new_table(vm, global) ||
+        !kinoko_sqrat_new_table(vm, resources))
+        return 0;
 
-    if (std::strcmp(act_name, "Fader2") == 0 &&
-        global_pair[0] == 0x0A000020 && global_pair[1] != 0 &&
-        !kinoko_is_release_watch_data(global_pair[1]) &&
-        kinoko_release_watch_count < 8) {
-        kinoko_release_watch_data[kinoko_release_watch_count++] =
-            global_pair[1];
-        kinoko_trace_squirrel_name("sq-watch:fader-global-name",
-                                   address(act_name));
-        kinoko_trace_i32("sq-watch:fader-global-data", global_pair[1]);
-        kinoko_trace_i32("sq-watch:fader-global-internal",
-                         field<int32_t>(global_pair[1] + 4));
-        kinoko_trace_ref_watch("fader-global-created",
-                               address(kinoko_primary_shared_state),
-                               global_pair[0], global_pair[1]);
+    if (std::strcmp(name, "Fader2") == 0 && global[0] == OT_TABLE && global[1] &&
+        !kinoko_is_release_watch_data(global[1]) && kinoko_release_watch_count < 8) {
+        kinoko_release_watch_data[kinoko_release_watch_count++] = global[1];
+        kinoko_trace_squirrel_name("sq-watch:fader-global-name", address(name));
+        kinoko_trace_i32("sq-watch:fader-global-data", global[1]);
+        kinoko_trace_i32("sq-watch:fader-global-internal", field<int32_t>(global[1] + 4));
+        kinoko_trace_ref_watch("fader-global-created", address(kinoko_primary_shared_state), global[0], global[1]);
     }
 
-    kinoko_sqrat_bind_string(vm, act_pair, "stName", act_name);
-    kinoko_sqrat_bind_int(vm, act_pair, "resolutionMs", act_view.get(&ActPublicationRecord::resolution_ms));
-    kinoko_sqrat_bind_int(vm, act_pair, "screenWidth", act_view.get(&ActPublicationRecord::screen_width));
-    kinoko_sqrat_bind_int(vm, act_pair, "screenHeight", act_view.get(&ActPublicationRecord::screen_height));
-    if (!kinoko_sqrat_set_pair(vm, act_pair, "global", global_pair) ||
-        !kinoko_sqrat_set_pair(vm, act_pair, "resource", resource_pair) ||
-        !kinoko_sqrat_set_pair(vm, global_pair, "thisAct", act_pair) ||
-        !kinoko_sqrat_set_delegate(vm, global_pair, act_pair) ||
-        !kinoko_publish_act_script_constants(vm, global_pair))
-        break;
+    kinoko_sqrat_bind_string(vm, act, "stName", name);
+    kinoko_sqrat_bind_int(vm, act, "resolutionMs", document.get(&DocumentRecord::resolution_ms));
+    kinoko_sqrat_bind_int(vm, act, "screenWidth", document.get(&DocumentRecord::screen_width));
+    kinoko_sqrat_bind_int(vm, act, "screenHeight", document.get(&DocumentRecord::screen_height));
+    if (!kinoko_sqrat_set_pair(vm, act, "global", global) ||
+        !kinoko_sqrat_set_pair(vm, act, "resource", resources) ||
+        !kinoko_sqrat_set_pair(vm, global, "thisAct", act) ||
+        !kinoko_sqrat_set_delegate(vm, global, act) ||
+        !kinoko_publish_act_script_constants(vm, global))
+        return 0;
 
-    if (!kinoko_publish_acting_player(vm, act_pair, "pl", resource_ptr, player_pair))
-        break;
-    kinoko_sqrat_release_pair(vm, player_pair);
-    if (!kinoko_publish_acting_player(vm, act_pair, "player", resource_ptr, player_pair))
-        break;
-    kinoko_sqrat_release_pair(vm, player_pair);
-
-    script_ptr = act_view.bytes(&ActPublicationRecord::script);
-    script_path = kinoko_string_data(ScriptPublicationView(script_ptr).bytes(&ScriptPublicationRecord::path));
-    if (script_path && *script_path)
-        kinoko_trace_squirrel_name("450f30:script-path", address(script_path));
-    global_object.methods = kinoko_act_host_symbols()->sq_object_vtable;
-    global_object.vm = vm;
-    global_object.value[0] = global_pair[0];
-    global_object.value[1] = global_pair[1];
-    {
-        // 451214 ignores Register's HRESULT, then invokes any captured OnCreate.
-        const auto registered = kinoko_register_act_script((void*)(uintptr_t)(script_ptr), (void*)(uintptr_t)(address(&global_object)));
-        kinoko_trace_i32("450f30:embedded-script-result", registered >= 0);
-        kinoko_execute_act_callback((void*)(uintptr_t)(script_ptr), 44, "act:callback-oncreate");
+    for (const char* key : {"pl", "player"}) {
+        LocalPair player(vm);
+        if (!kinoko_publish_acting_player(vm, act, key, resource, player.value)) return 0;
     }
 
-    /* 466100 only publishes the ACT.  BeginStage is a script-facing
-       operation; forcing it here activates PlayerStatus/StageClear before
-       the scene selects them and makes them cover TitleMenu. */
+    auto* script = document.bytes(&DocumentRecord::script);
+    const auto* path = kinoko_string_data(ScriptStorageView(script).bytes(&ScriptStorageRecord::file_name));
+    if (path && *path) kinoko_trace_squirrel_name("450f30:script-path", address(path));
+    // 451214 ignores Register's HRESULT, then invokes any captured OnCreate.
+    tables.global.owns_reference = 1;
+    const auto registered = kinoko_register_act_script(script, &tables.global);
+    kinoko_trace_i32("450f30:embedded-script-result", registered >= 0);
+    kinoko_execute_act_callback(script, offsetof(ScriptStorageRecord, on_create), "act:callback-oncreate");
+
+    // BeginStage remains a separate script operation.
     kinoko_trace("act:published-without-begin-stage");
-    result = 1;
-    } while (false);
-
-
-    if (player_pair[0] != static_cast<int32_t>(OT_NULL))
-        kinoko_sqrat_release_pair(vm, player_pair);
-    if (resource_pair[0] != static_cast<int32_t>(OT_NULL))
-        kinoko_sqrat_release_pair(vm, resource_pair);
-    if (global_pair[0] != static_cast<int32_t>(OT_NULL))
-        kinoko_sqrat_release_pair(vm, global_pair);
-    if (act_pair[0] != static_cast<int32_t>(OT_NULL))
-        kinoko_sqrat_release_pair(vm, act_pair);
-    return result;
+    return 1;
 }
 
-int32_t kinoko_root_table_construct_this(KinokoActRuntime* resource_ptr,
-                                                 SQVM* vm,
-                                                 void* output_ptr)
-{
-    kinoko::act::LayerObjectRecord root_object{(const void*)(uintptr_t)(0), (SQVM*)(uintptr_t)(0), {static_cast<int32_t>(OT_NULL), 0}, 0, {}};
-    int32_t result;
-
-    if (resource_ptr == 0 || vm == 0)
-        return (int32_t)0x80070057u;
-    if (!(int32_t)(intptr_t)(kinoko_sqrat_root_construct((void *)(&root_object), vm)))
-        return (int32_t)0x80004005u;
-
-    /* 450E30 accepts an optional pre-existing Sqrat object only to verify
-       that it belongs to the same VM.  The normal loader passes nullptr. */
-    if (output_ptr != 0 &&
-        kinoko::act::LayerObjectView(output_ptr).get(&kinoko::act::LayerObjectRecord::vm) != vm) {
-        kinoko_sqrat_object_release((void *)(&root_object));
-        return (int32_t)0x80070057u;
-    }
-
-    result = kinoko_root_table_register_resource((void*)(uintptr_t)(address(&root_object)), (KinokoActRuntime*)(uintptr_t)(resource_ptr));
-    kinoko_sqrat_object_release((void *)(&root_object));
-    return result;
+int32_t kinoko_root_table_construct_this(KinokoActRuntime* resource, SQVM* vm, void* existing) {
+    if (!resource || !vm) return static_cast<int32_t>(E_INVALIDARG);
+    LocalRoot root(vm);
+    if (!root.get()) return static_cast<int32_t>(E_FAIL);
+    // An optional pre-existing Sqrat object only verifies VM identity.
+    if (existing && kinoko::act::LayerObjectView(existing).get(&kinoko::act::LayerObjectRecord::vm) != vm)
+        return static_cast<int32_t>(E_INVALIDARG);
+    return kinoko_root_table_register_resource(root.get(), resource);
 }
 
 extern "C" int32_t __fastcall kinoko_method_bind_chip_object(KinokoActResource* resource, void *, void* object, const char *name) {

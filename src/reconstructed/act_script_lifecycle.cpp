@@ -20,7 +20,7 @@ void* kinoko_construct_cact_script(void* this_ptr)
     // Callback VM slots and unknown bytes are deliberately untouched, as in
     // the preceding implementation. A standalone script is not a whole clear.
     for (const auto member : {&ScriptStorageRecord::initialize, &ScriptStorageRecord::update,
-                              &ScriptStorageRecord::release}) {
+                              &ScriptStorageRecord::on_create}) {
         const auto callback = script.view(member);
         std::memcpy(callback.bytes(&ActCallbackRecord::environment), &empty, sizeof(empty));
         std::memcpy(callback.bytes(&ActCallbackRecord::closure), &empty, sizeof(empty));
@@ -43,13 +43,13 @@ void kinoko_destroy_cact_script(void* script_ptr)
 {
     using namespace kinoko::act;
     if (!script_ptr) return;
-    kinoko_forget_act_script((void*)(uintptr_t)(script_ptr));
+    kinoko_forget_act_script(script_ptr);
     const ScriptStorageView script(script_ptr);
     script.set(&ScriptStorageRecord::methods, kinoko_act_host_symbols()->script_vtable);
     // Reverse callback release, then payload and filename: keep the order.
-    for (const auto member : {&ScriptStorageRecord::release, &ScriptStorageRecord::update,
+    for (const auto member : {&ScriptStorageRecord::on_create, &ScriptStorageRecord::update,
                               &ScriptStorageRecord::initialize})
-        kinoko_release_act_callback((void*)(script.bytes(member)));
+        kinoko_release_act_callback(script.bytes(member));
     std::free(script.get(&ScriptStorageRecord::bytes));
     script.set(&ScriptStorageRecord::bytes, static_cast<void*>(nullptr));
     script.set(&ScriptStorageRecord::size, uint32_t{0});

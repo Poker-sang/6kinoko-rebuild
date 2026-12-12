@@ -896,7 +896,7 @@ add_executable(kinoko_map_loading_contract tests/map_loading_contract.cpp
     src/reconstructed/map_loading.cpp)
 target_include_directories(kinoko_map_loading_contract PRIVATE include "${KINOKO_SQUIRREL2_ROOT}/include")
 target_compile_options(kinoko_map_loading_contract PRIVATE /O2 /EHsc-)
-add_test(NAME map_loading_contract COMMAND kinoko_map_loading_contract)
+add_asset_free_test(map_loading_contract kinoko_map_loading_contract)
 
 add_executable(kinoko_map_manager_contract tests/map_manager_contract.cpp tests/allocation_failure.cpp
     src/reconstructed/map_manager.cpp src/reconstructed/map_copy.cpp

@@ -1,4 +1,5 @@
 #include "kinoko/act_layer_lifecycle.h"
+#include "kinoko/act_runtime.h"
 #include "kinoko/legacy_method_entries.h"
 #include "kinoko/savedata.h"
 #include "kinoko/graphics_device.h"
@@ -5783,6 +5784,16 @@ static int test_owned_states(int at_exit) {
         HSQUIRRELVM next = sq_open(64);
         void *cache = kinoko_sqplus_root_object();
         CHECK(next && cache && cache == kinoko_cached_root_slot);
+        /* Reject a wrapper from a different VM and drop the temporary root. */
+        int32_t foreign[5] = {0, PTR(external), OT_NULL, 0, 0};
+        int32_t runtime[48] = {0};
+        HSQOBJECT reference;
+        sq_pushroottable(next);
+        CHECK(SQ_SUCCEEDED(sq_getstackobj(next, -1, &reference)));
+        sq_addref(next, &reference);
+        sq_pop(next, 1);
+        CHECK(kinoko_root_table_construct_this((KinokoActRuntime *)runtime, next, foreign) == (int32_t)E_INVALIDARG);
+        CHECK(sq_release(next, &reference) == SQTrue && sq_gettop(next) == 0);
         sq_newuserdata(external, 4);
         sq_setreleasehook(external, -1, release_cached_root_probe);
         kinoko_sqplus_object_capture(cache, -1);
