@@ -9,22 +9,18 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <list>
+#include <forward_list>
 #include <new>
 
-extern "C" {
-int32_t _3f__3f_2_40_YAPAXI_40_Z(int32_t size);
-}
 namespace {
 using kinoko::script::address;
-using kinoko::script::pointer;
 // Host-owned slots preserve publication and release order.
 const KinokoSqplusVmSlots& host_slots() { return *kinoko_sqplus_vm_slots(); }
-HSQUIRRELVM current_vm() noexcept { return reinterpret_cast<HSQUIRRELVM>(*host_slots().current_vm); }
-// Actual standard-list values own the deferred VM state identities. g643
-// publishes only the newest identity token; no legacy next-pointer node exists.
-std::list<SQSharedState*>& owned_states() {
-    static std::list<SQSharedState*> values;
+HSQUIRRELVM current_vm() noexcept { return *host_slots().current_vm; }
+// A slot's address is published as the identity of the newest owned state.
+using OwnedStates = std::forward_list<SQSharedState*>;
+OwnedStates& owned_states() {
+    static OwnedStates values;
     return values;
 }
 
@@ -32,8 +28,9 @@ std::list<SQSharedState*>& owned_states() {
 extern "C" void kinoko_sq_release_owned_states(void) {
     // Original CRT exit handler 4D4B30 and node destructor 4A8D60.
     // Ordinary 4A8C50 only releases wrappers; it must not destroy these VMs.
-    std::list<SQSharedState*> pending;
-    pending.splice(pending.end(), owned_states());
+    // Detach the newest-first chain without allocating a list sentinel at exit.
+    OwnedStates pending;
+    pending.splice_after(pending.before_begin(), owned_states());
     *host_slots().newest_shared_state = nullptr;
     for (auto* state : pending) kinoko_script_release_owned_state(state);
 }
@@ -62,7 +59,7 @@ extern "C" void * kinoko_sqplus_root_object(void) {
     if (root) return root;
     auto* vm = current_vm();
     if (!vm) return nullptr;
-    auto* storage = pointer<void>(_3f__3f_2_40_YAPAXI_40_Z(sizeof(kinoko::script::ObjectStorage)));
+    auto* storage = std::malloc(sizeof(kinoko::script::ObjectStorage));
     if (!storage) return nullptr;
     kinoko_sqplus_object_initialize(storage);
     sq_pushroottable(vm);

@@ -472,7 +472,7 @@ target_link_libraries(kinoko_stage_contract PRIVATE
     $<TARGET_PROPERTY:kinoko_retdec_rebuild,LINK_LIBRARIES>)
 add_asset_free_test(act_ownership_chain_contract kinoko_stage_contract --act-ownership-chain)
 add_asset_free_test(stage_native_contract kinoko_stage_contract)
-add_test(NAME squirrel_owned_state_exit_contract COMMAND kinoko_stage_contract --owned-state-exit)
+add_asset_free_test(squirrel_owned_state_exit_contract kinoko_stage_contract --owned-state-exit)
 foreach(entity IN ITEMS Init0989 Init0cfb Init0d0c)
     add_test(NAME entity_${entity}_contract
         COMMAND kinoko_stage_contract --entity-stutter "${KINOKO_REFERENCE_DIR}" ${entity})
