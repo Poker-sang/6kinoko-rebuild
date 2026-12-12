@@ -8,6 +8,10 @@ The 65 contract programs were compiled, not executed by the agent.
 three DAT files, and records the source commit in `artifacts.json`. It does
 not run the game or tests. Keep every build and its logs.
 
+The historical `build_act_load.ps1` and `build_text_stage.ps1` wrappers also
+commit the new batch record and run `git push`. They require a fresh batch
+number in their respective series. Use `build_staged.ps1` for a local build.
+
 `runtime-builds/<run-dir>/kinoko_retdec_rebuild.exe` is the only game executable.
 The C++ host is `src/reconstructed/runtime_host.cpp`; typed original virtual tables are in `src/reconstructed/runtime_method_tables.cpp`. The original decompilation remains evidence only in `src/decompiled/6kinoko.exe.c`.
 Stage the three original DAT files beside it with `stage_dat.ps1`, then launch

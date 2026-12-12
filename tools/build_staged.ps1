@@ -20,15 +20,18 @@ foreach ($letter in @('a', 'b', 'c')) {
         throw "Required DAT missing from explicitly supplied SourceDir: 6kinoko_$letter.dat"
     }
 }
-if (Test-Path -LiteralPath (Join-Path $repo '.git')) {
-    $revision = (& git -C $repo rev-parse HEAD).Trim()
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source revision' }
+function Get-BuildSourceRevision {
+    if (-not (Test-Path -LiteralPath (Join-Path $repo '.git'))) {
+        # A Git archive carries its revision beside the exported sources.
+        return (Get-Content -LiteralPath (Join-Path $repo 'SOURCE_REVISION.txt') -Raw).Trim()
+    }
+    $head = & git -C $repo rev-parse HEAD
+    if ($LASTEXITCODE -ne 0 -or -not $head) { throw 'Cannot identify source revision' }
     $changes = & git -C $repo status --porcelain --untracked-files=no
     if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Commit tracked changes before building a recorded batch' }
-} else {
-    # A git archive is independently buildable; export its exact revision beside it.
-    $revision = (Get-Content -LiteralPath (Join-Path $repo 'SOURCE_REVISION.txt') -Raw).Trim()
+    return $head.Trim()
 }
+$revision = Get-BuildSourceRevision
 if ($revision -notmatch '^[0-9a-f]{40}$') { throw 'Invalid source revision' }
 New-Item -ItemType Directory -Path $buildTree | Out-Null
 $revision | Set-Content -LiteralPath (Join-Path $buildTree 'source-commit.txt') -Encoding ascii
@@ -52,6 +55,9 @@ $files = foreach ($file in @($executable) + @('a','b','c' | ForEach-Object {
 })) {
     $item = Get-Item -LiteralPath $file
     [ordered]@{ name=$item.Name; size=$item.Length; sha256=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash }
+}
+if ((Get-BuildSourceRevision) -ne $revision) {
+    throw "Source revision changed during the build. Artifacts retained in $buildTree and $runDirectory."
 }
 $record = [ordered]@{
     source_commit=$revision; configuration='Win32 Release'; trace_disabled=$true
