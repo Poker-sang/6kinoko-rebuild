@@ -5583,26 +5583,36 @@ static int test_original_layer_constructor(int32_t vm) {
 
 static int test_layout_registration_entries(int32_t vm) {
     int32_t layer[87] = {0}, layout[100] = {0}, environment[2];
-    CHECK(kinoko_prepare_cact_layer_objects((struct SQVM*)(uintptr_t)(vm), (KinokoActLayer*)(uintptr_t)(PTR(layer)), environment));
-    CHECK(kinoko_sqrat_new_table((struct SQVM *)(intptr_t)(vm), layer+84));
-    CHECK(kinoko_method_register_layout((KinokoActLayout*)(uintptr_t)(PTR(layout)), NULL) == (int32_t)E_FAIL);
+    SQVM *machine = kinoko_vm(vm);
+    KinokoActLayout *receiver = (KinokoActLayout *)layout;
+    const int top = sq_gettop(machine);
+    CHECK(kinoko_prepare_cact_layer_objects(machine, (KinokoActLayer *)layer, environment));
+    CHECK(kinoko_method_register_layout(receiver, NULL) == (int32_t)E_FAIL);
     layout[76] = PTR(layer);
+    CHECK(kinoko_method_register_layout(receiver, NULL) == (int32_t)E_FAIL);
+    CHECK(kinoko_sqrat_new_table(machine, layer+84));
+    layer[83] = 0;
+    CHECK(kinoko_method_register_layout(receiver, NULL) == (int32_t)E_INVALIDARG);
+    layer[83] = vm;
+    CHECK(sq_gettop(machine) == top);
     for (int map = 0; map < 2; ++map) {
         if (map) layout[78] = PTR(layer);
-        CHECK((map ? kinoko_method_register_map_layout((KinokoActLayout*)(uintptr_t)(PTR(layout)), NULL) :
-            kinoko_method_register_layout((KinokoActLayout*)(uintptr_t)(PTR(layout)), NULL)) == 0);
+        CHECK((map ? kinoko_method_register_map_layout(receiver, NULL) :
+            kinoko_method_register_layout(receiver, NULL)) == 0);
         int32_t outer[2] = {kinoko_null_object_type,kinoko_null_object_value}, script[2] = {kinoko_null_object_type,kinoko_null_object_value};
-        CHECK(kinoko_sqrat_get((void *)(intptr_t)(PTR(layer+82)), "layout", (void *)(intptr_t)(PTR(outer))));
-        CHECK(kinoko_sqrat_get((void *)(intptr_t)(PTR(layer+77)), "layout", (void *)(intptr_t)(PTR(script))));
+        CHECK(kinoko_sqrat_get(layer+82, "layout", outer));
+        CHECK(kinoko_sqrat_get(layer+77, "layout", script));
         CHECK(outer[0] == OT_INSTANCE && script[0] == OT_INSTANCE && outer[1] != script[1]);
-        CHECK(kinoko_sqrat_raw_set_int((struct SQVM *)(intptr_t)(vm), environment, "registrationMarker", 1));
+        CHECK(kinoko_sqrat_raw_set_int(machine, environment, "registrationMarker", 1));
         CHECK(layer[13] == PTR(layout) + (map ? 320 : 284));
         CHECK(layer[14] == PTR(layout) + (map ? 328 : 288));
         CHECK(layer[1] == PTR(layout)+236 && layer[17] == PTR(layout)+300);
-        kinoko_sqrat_release_pair((struct SQVM *)(intptr_t)(vm), outer); kinoko_sqrat_release_pair((struct SQVM *)(intptr_t)(vm), script);
+        kinoko_sqrat_release_pair(machine, outer);
+        kinoko_sqrat_release_pair(machine, script);
+        CHECK(sq_gettop(machine) == top);
     }
-    kinoko_sqrat_object_release((void *)(intptr_t)(PTR(layer+82)));
-    kinoko_sqrat_object_release((void *)(intptr_t)(PTR(layer+77)));
+    kinoko_sqrat_object_release(layer+82);
+    kinoko_sqrat_object_release(layer+77);
     puts("PASS: original layout registrations create distinct wrappers and exact layer aliases");
     return 0;
 }

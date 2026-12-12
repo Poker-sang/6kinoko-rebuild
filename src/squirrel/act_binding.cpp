@@ -1082,65 +1082,72 @@ extern "C" int32_t __fastcall kinoko_method_register_act_layer(KinokoActLayer* l
     if (!vm) return static_cast<int32_t>(E_FAIL);
     const LayerStorageView record(layer);
     std::memcpy(record.bytes(&LayerStorageRecord::origin_bits), record.bytes(&LayerStorageRecord::position), 12);
-    LayerObjectRecord root{}; int32_t klass[2] = {static_cast<int32_t>(OT_NULL), 0};
-    int32_t outer[2] = {static_cast<int32_t>(OT_NULL), 0}, inner[2] = {static_cast<int32_t>(OT_NULL), 0}, script[2] = {static_cast<int32_t>(OT_NULL), 0};
-    if (!kinoko_sqrat_root_construct(&root, vm)) return static_cast<int32_t>(E_FAIL);
-    bool ok = kinoko_publish_cact_layer_class(vm, &root) &&
-        kinoko_sqrat_get(&root, "CActLayer", klass) &&
-        kinoko_create_bound_instance(vm, parent_pair, kinoko_string_data(record.bytes(&LayerStorageRecord::name)), klass, layer, outer) &&
-        kinoko_prepare_cact_layer_objects(vm, layer, script);
-    if (ok) {
-        kinoko_sqrat_assign_pair(vm, reinterpret_cast<int32_t*>(record.view(&LayerStorageRecord::layout_object).bytes(&LayerObjectRecord::value)), outer);
-        ok = kinoko_sqrat_raw_set_pair(vm, outer, "script", script) &&
-            kinoko_sqrat_set_pair(vm, script, "thisAct", parent_pair) &&
-            kinoko_register_act_script(record.bytes(&LayerStorageRecord::script), record.bytes(&LayerStorageRecord::script_object)) >= 0;
+    LocalRoot root(vm);
+    LocalPair klass(vm), outer(vm), inner(vm);
+    int32_t script[2] = {OT_NULL, 0}; // Borrowed from the layer.
+    if (!root.get() || !kinoko_publish_cact_layer_class(vm, root.get()) ||
+        !kinoko_sqrat_get(root.get(), "CActLayer", klass.value) ||
+        !kinoko_create_bound_instance(vm, parent_pair, kinoko_string_data(record.bytes(&LayerStorageRecord::name)),
+                                     klass.value, layer, outer.value) ||
+        !kinoko_prepare_cact_layer_objects(vm, layer, script))
+        return E_FAIL;
+
+    const auto wrapper = record.view(&LayerStorageRecord::layout_object);
+    kinoko_sqrat_assign_pair(vm, reinterpret_cast<int32_t*>(wrapper.bytes(&LayerObjectRecord::value)), outer.value);
+    if (!kinoko_sqrat_raw_set_pair(vm, outer.value, "script", script) ||
+        !kinoko_sqrat_set_pair(vm, script, "thisAct", parent_pair) ||
+        FAILED(kinoko_register_act_script(record.bytes(&LayerStorageRecord::script),
+                                          record.bytes(&LayerStorageRecord::script_object))))
+        return E_FAIL;
+
+    // Both resource bindings run even when creating the inner instance failed.
+    const bool bound = kinoko_create_bound_instance(vm, script, "layer", klass.value, layer, inner.value) != 0;
+    auto* resource = record.view(&LayerStorageRecord::association).get(&LayerAssociationRecord::resource);
+    if (resource) {
+        using Bind = int32_t (__thiscall*)(KinokoActResource*, void*, const char*);
+        auto* methods = kinoko::legacy::load<const unsigned char*>(resource);
+        kinoko::legacy::load<Bind>(methods + 28)(resource, wrapper.data(), "resource");
+        // The first call may replace the virtual table.
+        methods = kinoko::legacy::load<const unsigned char*>(resource);
+        kinoko::legacy::load<Bind>(methods + 32)(resource, record.bytes(&LayerStorageRecord::script_object), "resource");
     }
-    if (ok) {
-        ok = kinoko_create_bound_instance(vm, script, "layer", klass, layer, inner) != 0;
-        auto* resource = record.view(&LayerStorageRecord::association).get(&LayerAssociationRecord::resource);
-        if (resource) {
-            using Bind = int32_t (__thiscall*)(KinokoActResource*, void*, const char*);
-            auto* methods = kinoko::legacy::load<const unsigned char*>(resource);
-            kinoko::legacy::load<Bind>(methods + 28)(resource, record.bytes(&LayerStorageRecord::layout_object), "resource");
-            // Re-read virtual table after the first call, as in the original.
-            methods = kinoko::legacy::load<const unsigned char*>(resource);
-            kinoko::legacy::load<Bind>(methods + 32)(resource, record.bytes(&LayerStorageRecord::script_object), "resource");
-        }
-    }
-    kinoko_sqrat_release_pair(vm, inner);
-    kinoko_sqrat_release_pair(vm, outer);
-    kinoko_sqrat_release_pair(vm, klass);
-    kinoko_sqrat_object_release(&root);
-    return ok ? 0 : static_cast<int32_t>(E_FAIL);
+    return bound ? S_OK : E_FAIL;
+}
+
+namespace {
+using PublishLayout = int32_t (*)(SQVM*, void*, int32_t*);
+
+int32_t publish_layout_2d(SQVM* vm, void* root, int32_t* klass) {
+    return kinoko_publish_c2dlayout_class(vm, root) && kinoko_sqrat_get(root, "C2DLayout", klass);
+}
+
+int32_t bind_layout_instances(KinokoActLayer* layer, void* layout, PublishLayout publish) {
+    using namespace kinoko::act;
+    if (!layer) return E_FAIL;
+    const LayerStorageView storage(layer);
+    const auto wrapper = storage.view(&LayerStorageRecord::layout_object);
+    if (wrapper.get(&LayerObjectRecord::value)[0] == OT_NULL) return E_FAIL;
+    auto* vm = wrapper.get(&LayerObjectRecord::vm);
+    if (!vm) return E_INVALIDARG;
+
+    LocalRoot root(vm);
+    LocalPair klass(vm), outer(vm), script(vm);
+    if (!root.get() || !publish(vm, root.get(), klass.value) ||
+        !kinoko_create_unbound_instance(vm, klass.value, layout, outer.value) ||
+        !kinoko_sqrat_raw_set_pair(vm, wrapper.get(&LayerObjectRecord::value).data(), "layout", outer.value))
+        return E_FAIL;
+    const auto parent = storage.view(&LayerStorageRecord::script_object).get(&LayerObjectRecord::value);
+    return kinoko_create_bound_instance(vm, parent.data(), "layout", klass.value, layout, script.value) ? S_OK : E_FAIL;
+}
 }
 
 int32_t kinoko_bind_original_layout(KinokoActLayout* layout, bool map) {
     using namespace kinoko::act;
-    auto* layer = !layout ? nullptr : map ? kinoko::map::LayoutView(layout).get(&kinoko::map::LayoutRecord::owning_layer)
-        : kinoko::native::RecordView<Layout2DRecord>(layout).get(&Layout2DRecord::layer);
-    if (!layer) return static_cast<int32_t>(E_FAIL);
-    const LayerStorageView record(layer);
-    const auto layout_object = record.view(&LayerStorageRecord::layout_object);
-    auto* layout_pair = reinterpret_cast<const int32_t*>(layout_object.bytes(&LayerObjectRecord::value));
-    if (layout_pair[0] == static_cast<int32_t>(OT_NULL)) return static_cast<int32_t>(E_FAIL);
-    auto* vm = layout_object.get(&LayerObjectRecord::vm);
-    if (!vm) return static_cast<int32_t>(E_INVALIDARG);
-    kinoko::act::LayerObjectRecord root{}; int32_t  klass[2] = {static_cast<int32_t>(OT_NULL), 0};
-    int32_t outer[2] = {static_cast<int32_t>(OT_NULL), 0}, script[2] = {static_cast<int32_t>(OT_NULL), 0};
-    if (!(int32_t)(intptr_t)(kinoko_sqrat_root_construct((void *)(&root), vm))) return static_cast<int32_t>(E_FAIL);
-    const bool registered = map
-        ? kinoko_publish_c2dmaplayout_class(vm, (void*)(uintptr_t)(address(&root)), klass) != 0
-        : kinoko_publish_c2dlayout_class(vm, &root) && kinoko_sqrat_get(&root, "C2DLayout", klass);
-    const bool ok = registered &&
-        kinoko_create_unbound_instance(vm, klass, layout, outer) &&
-        kinoko_sqrat_raw_set_pair(vm, layout_pair, "layout", outer) &&
-        kinoko_create_bound_instance(vm, reinterpret_cast<const int32_t*>(record.view(&LayerStorageRecord::script_object).bytes(&LayerObjectRecord::value)), "layout", klass, layout, script);
-    kinoko_sqrat_release_pair(vm, script);
-    kinoko_sqrat_release_pair(vm, outer);
-    kinoko_sqrat_release_pair(vm, klass);
-    kinoko_sqrat_object_release((void *)(&root));
-    if (!ok) return static_cast<int32_t>(E_FAIL);
-    using namespace kinoko::act;
+    if (!layout) return E_FAIL;
+    auto* layer = map ? kinoko::map::LayoutView(layout).get(&kinoko::map::LayoutRecord::owning_layer)
+                      : kinoko::native::RecordView<Layout2DRecord>(layout).get(&Layout2DRecord::layer);
+    const auto result = bind_layout_instances(layer, layout, map ? kinoko_publish_c2dmaplayout_class : publish_layout_2d);
+    if (FAILED(result)) return result;
     const auto aliases = LayerStorageView(layer).view(&LayerStorageRecord::association)
         .view(&LayerAssociationRecord::property_aliases);
     if (map) {
@@ -2121,25 +2128,12 @@ extern "C" int32_t kinoko_publish_string_layout_class(SQVM* vm, void* root, int3
     return 1;
 }
 
-extern "C" int32_t __fastcall kinoko_method_register_string_layout(KinokoStringLayout* layout,void*) {
-    auto* layer=layout ? kinoko::native::RecordView<kinoko::act::StringLayoutRecord>(layout).get(&kinoko::act::StringLayoutRecord::layer) : nullptr;
-    if(!layer) return E_FAIL;
-    const kinoko::act::LayerStorageView storage(layer);
-    const auto wrapper=storage.view(&kinoko::act::LayerStorageRecord::layout_object);
-    const auto* pair=reinterpret_cast<const int32_t*>(wrapper.bytes(&kinoko::act::LayerObjectRecord::value));
-    if(pair[0]==0x01000001) return E_FAIL;
-    SQVM* const vm = wrapper.get(&kinoko::act::LayerObjectRecord::vm);
-    if(!vm) return E_INVALIDARG;
-    kinoko::act::LayerObjectRecord root{}; int32_t klass[2]={static_cast<int32_t>(OT_NULL),0},outer[2]={static_cast<int32_t>(OT_NULL),0},script[2]={static_cast<int32_t>(OT_NULL),0};
-    if(!(int32_t)(intptr_t)(kinoko_sqrat_root_construct((void *)(&root), vm))) return E_FAIL;
-    const bool ok=kinoko_publish_string_layout_class(vm, (void*)(uintptr_t)(address(&root)), klass) &&
-        kinoko_create_unbound_instance(vm, klass, layout, outer) &&
-        kinoko_sqrat_raw_set_pair(vm, pair, "layout", outer) &&
-        kinoko_create_bound_instance(vm, reinterpret_cast<const int32_t*>(storage.view(&kinoko::act::LayerStorageRecord::script_object).bytes(&kinoko::act::LayerObjectRecord::value)), "layout", klass, layout, script);
-    kinoko_sqrat_release_pair(vm, script);kinoko_sqrat_release_pair(vm, outer);
-    kinoko_sqrat_release_pair(vm, klass);kinoko_sqrat_object_release((void *)(&root));
-    if(!ok) return E_FAIL;
+extern "C" int32_t __fastcall kinoko_method_register_string_layout(KinokoStringLayout* layout, void*) {
     using namespace kinoko::act;
+    if (!layout) return E_FAIL;
+    auto* layer = kinoko::native::RecordView<StringLayoutRecord>(layout).get(&StringLayoutRecord::layer);
+    const auto result = bind_layout_instances(layer, layout, kinoko_publish_string_layout_class);
+    if (FAILED(result)) return result;
     const auto aliases = LayerStorageView(layer).view(&LayerStorageRecord::association)
         .view(&LayerAssociationRecord::property_aliases);
     const kinoko::native::RecordView<StringLayoutRecord> text(layout);
@@ -2189,29 +2183,21 @@ extern "C" int32_t __fastcall kinoko_method_bind_mesh_object(KinokoActResource* 
 extern "C" int32_t __fastcall kinoko_method_bind_mesh_table(KinokoActResource* resource,void *,void* object,const char *name) {
     return kinoko_bind_original_resource(resource,object,name,"CActResourceMesh",true);
 }
-extern "C" int32_t __fastcall kinoko_method_register_layout_3d(KinokoActLayout* layout,void *) {
-    auto* layer=layout ? kinoko::native::RecordView<kinoko::act::Layout3DRecord>(layout).get(&kinoko::act::Layout3DRecord::layer) : nullptr;
-    if(!layer) return E_FAIL;
-    const kinoko::act::LayerStorageView storage(layer);
-    const auto wrapper=storage.view(&kinoko::act::LayerStorageRecord::layout_object);
-    const auto* pair=reinterpret_cast<const int32_t*>(wrapper.bytes(&kinoko::act::LayerObjectRecord::value));
-    if(pair[0]==0x01000001) return E_FAIL;
-    const auto vm = wrapper.get(&kinoko::act::LayerObjectRecord::vm);
-    if(!vm) return E_INVALIDARG;
-    kinoko::act::LayerObjectRecord root{}; int32_t klass[2]={static_cast<int32_t>(OT_NULL),0},outer[2]={static_cast<int32_t>(OT_NULL),0},script[2]={static_cast<int32_t>(OT_NULL),0};
-    if(!(int32_t)(intptr_t)(kinoko_sqrat_root_construct((void *)(&root), vm))) return E_FAIL;
-    // 43C2B0 spells the translation-Z script property "coS_z". Do not invent
-    // a trans_z alias or copy the serialized trans/roll offset alias into SQ.
-    static const kinoko_native_view_property properties[]={
+namespace {
+int32_t publish_layout_3d(SQVM* vm, void* root, int32_t* klass) {
+    // Translation Z is exposed as "coS_z" on the script side.
+    static const kinoko_native_view_property properties[] = {
         {"trans_x",4,1},{"trans_y",8,1},{"coS_z",12,1},
         {"roll_x",16,1},{"roll_y",20,1},{"roll_z",24,1},
         {"scale_x",28,1},{"scale_y",32,1},{"scale_z",36,1}
     };
-    const bool ok=kinoko_publish_map_view_class(vm, (void*)(uintptr_t)(address(&root)), "C3DLayout", properties, 9, 0, klass) &&
-        kinoko_create_unbound_instance(vm, klass, layout, outer) &&
-        kinoko_sqrat_raw_set_pair(vm, pair, "layout", outer) &&
-        kinoko_create_bound_instance(vm, reinterpret_cast<const int32_t*>(storage.view(&kinoko::act::LayerStorageRecord::script_object).bytes(&kinoko::act::LayerObjectRecord::value)), "layout", klass, layout, script);
-    kinoko_sqrat_release_pair(vm, script);kinoko_sqrat_release_pair(vm, outer);
-    kinoko_sqrat_release_pair(vm, klass);kinoko_sqrat_object_release((void *)(&root));
-    return ok?S_OK:E_FAIL;
+    return kinoko_publish_map_view_class(vm, root, "C3DLayout", properties, std::size(properties), 0, klass);
+}
+}
+
+extern "C" int32_t __fastcall kinoko_method_register_layout_3d(KinokoActLayout* layout, void*) {
+    using kinoko::act::Layout3DRecord;
+    if (!layout) return E_FAIL;
+    auto* layer = kinoko::native::RecordView<Layout3DRecord>(layout).get(&Layout3DRecord::layer);
+    return bind_layout_instances(layer, layout, publish_layout_3d);
 }
