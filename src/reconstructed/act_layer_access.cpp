@@ -1,13 +1,9 @@
 #include "kinoko/act_layer_access.h"
+#include "kinoko/act_host.h"
 #include "kinoko/act_layer_records.hpp"
 #include "kinoko/stage_records.hpp"
 #include "kinoko/diagnostics.h"
 #include "kinoko/legacy_memory.hpp"
-
-// The remaining allocator ABI still returns an integer address. Convert here,
-// not throughout the layer/document APIs. It currently forwards to malloc.
-extern "C" int32_t _3f__3f_2_40_YAPAXI_40_Z(int32_t size);
-extern "C" void kinoko_trace_i32(const char* label, int32_t value);
 
 namespace {
 using namespace kinoko::act;
@@ -25,7 +21,7 @@ bool has_layer(KinokoActDocument *document, int32_t index) {
     return ordered_layers(layers) && index < layer_distance(layers);
 }
 template<class Holder> void make_holder(Holder **output, const Holder& borrowed) {
-    auto *holder = pointer<Holder>(_3f__3f_2_40_YAPAXI_40_Z(sizeof(Holder)));
+    auto* holder = static_cast<Holder*>(kinoko_act_allocate(sizeof(Holder)));
     if (holder) {
         store(holder, borrowed);
         store(output, holder);

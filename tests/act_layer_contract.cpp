@@ -24,9 +24,9 @@ template<size_t N> struct Raw {
     bool guarded() const { return data.front() == 0xa5 && data.back() == 0xa5; }
 };
 }
-extern "C" int32_t _3f__3f_2_40_YAPAXI_40_Z(int32_t size) {
-    if (++test::allocation_count == test::fail_at) return 0;
-    return kinoko::legacy::address(std::malloc(static_cast<size_t>(size)));
+extern "C" void* kinoko_act_allocate(size_t size) {
+    if (++test::allocation_count == test::fail_at) return nullptr;
+    return std::malloc(size);
 }
 extern "C" void kinoko_trace(const char *label) { test::trace.emplace_back(label); }
 extern "C" void kinoko_trace_i32(const char *, int32_t) {}

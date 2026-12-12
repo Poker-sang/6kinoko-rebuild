@@ -140,8 +140,8 @@ int32_t kinoko_set_render_target(int32_t handle) {
     test::target_events.push_back(handle); return S_OK;
 }
 const KinokoActHostSymbols* kinoko_act_host_symbols() { return &test::symbols; }
-int32_t _3f__3f_2_40_YAPAXI_40_Z(int32_t size) {
-    return test::allocation_fails ? 0 : address(std::malloc(size));
+void* kinoko_act_allocate(size_t size) {
+    return test::allocation_fails ? nullptr : std::malloc(size);
 }
 void kinoko_trace(const char*) {}
 void kinoko_trace_i32(const char*, int32_t) {}

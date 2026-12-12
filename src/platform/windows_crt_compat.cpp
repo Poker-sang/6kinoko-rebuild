@@ -169,11 +169,9 @@ int _vsprintf_compat(char *buffer, const char *format, va_list args)
 
 
 
-/* Legacy allocation spelling remains malloc-compatible with the recovered
-   callers and their free-based cleanup. This is not modern operator new. */
-int32_t _3f__3f_2_40_YAPAXI_40_Z(uint32_t size)
+void* kinoko_act_allocate(size_t size)
 {
-    return (int32_t)(uintptr_t)malloc(size);
+    return malloc(size);
 }
 
 

@@ -1692,7 +1692,7 @@ int publish_stage_objects(KinokoActDocument* act, KinokoActRuntime* runtime, Sta
 int32_t kinoko_publish_act_layers(SQVM* vm, KinokoActDocument* act, KinokoActRuntime* runtime, int32_t *active_count) {
     if (active_count) *active_count = 0;
     if (!vm || !act || !runtime) return 0;
-    StageTables tables((SQVM*)(uintptr_t)vm);
+    StageTables tables(vm);
     if (!tables.resolve(runtime, kinoko_act_document_name(act))) return 0;
     return publish_stage_objects(act, runtime, tables, active_count);
 }
@@ -1706,20 +1706,17 @@ int32_t kinoko_bind_act_resource_object(KinokoActRuntime* resource_ptr)
     auto *holder = runtime.get(&RuntimeRecord::source_holder);
     auto *source = holder ? holder->document : nullptr;
     if (!source) return 0;
-    using Clone = KinokoActDocument *(__thiscall *)(KinokoActDocument *);
-    auto *methods = kinoko::legacy::load<const unsigned char *>(source);
-    auto *copy = kinoko::legacy::load<Clone>(methods + 20)(source);
+    auto* copy = clone_owned(source);
     if (!copy) return 0; // retained null-allocation boundary
     auto *previous = runtime.get(&RuntimeRecord::active_document);
     if (previous != copy) delete_document(previous);
     runtime.set(&RuntimeRecord::active_document, copy); // 450B4B, before holder allocation
-    const int32_t link = _3f__3f_2_40_YAPAXI_40_Z(sizeof(KinokoActSourceHolder));
-    auto *new_holder = pointer<KinokoActSourceHolder>(link);
+    auto* new_holder = static_cast<KinokoActSourceHolder*>(kinoko_act_allocate(sizeof(KinokoActSourceHolder)));
     if (new_holder) new_holder->document = runtime.get(&RuntimeRecord::active_document);
     auto *old_holder = runtime.get(&RuntimeRecord::active_holder);
     if (old_holder != new_holder) std::free(old_holder);
     runtime.set(&RuntimeRecord::active_holder, new_holder);
-    kinoko_trace_i32("450950:bind-new-link", link);
+    kinoko_trace_i32("450950:bind-new-link", address(new_holder));
     kinoko_trace("450950:bind-link-stored");
     if (!new_holder) return 0; // new document remains runtime-owned on allocation failure
     const DocumentView document(runtime.get(&RuntimeRecord::active_document));
