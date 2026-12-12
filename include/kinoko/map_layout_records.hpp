@@ -134,6 +134,7 @@ static_assert(offsetof(ChipResourceRecord, data) == 64);
 inline int32_t placement_count(KinokoActLayout *layout) {
     if (!layout) return 0;
     const auto span = LayoutView(layout).get(&LayoutRecord::placements);
+    if (!span.begin || !span.end) return 0;
     // Keep the x86 byte-distance contract, including borrowed C fixtures.
     const uint32_t bytes = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(span.end)) -
         static_cast<uint32_t>(reinterpret_cast<uintptr_t>(span.begin));

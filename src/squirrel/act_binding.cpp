@@ -1179,44 +1179,6 @@ extern "C" int32_t __fastcall kinoko_method_register_map_layout(KinokoActLayout*
     return kinoko_bind_original_layout(layout, true);
 }
 
-int32_t kinoko_map_chip_count(SQVM* vm) {
-    KinokoActLayout* layout = nullptr;
-    if (sq_getinstanceup(vm, 1, (SQUserPointer*)(&layout), kinoko_pointer(0)) < 0 || layout == 0)
-        return 0;
-    sq_pushinteger(vm, kinoko::map::placement_count(layout));
-    return 1;
-}
-
-int32_t kinoko_map_get_chip_layout(SQVM* vm) {
-    KinokoActLayout* layout = nullptr;
-    int32_t index = -1;
-    kinoko::map::Placement* begin;
-    int32_t count;
-    kinoko::act::LayerObjectRecord root{};
-    int32_t chip_class[2] = { static_cast<int32_t>(OT_NULL), 0 };
-    int32_t instance[2] = { static_cast<int32_t>(OT_NULL), 0 };
-    if (sq_getinstanceup(vm, 1, (SQUserPointer*)(&layout), kinoko_pointer(0)) < 0 || layout == 0 ||
-        sq_getinteger(vm, 2, (SQInteger*)(&index)) < 0)
-        return 0;
-    begin = kinoko::map::LayoutView(layout).get(&kinoko::map::LayoutRecord::placements).begin;
-    count = kinoko::map::placement_count(layout);
-    if (index < 0 || index >= count) {
-        sq_pushnull(vm);
-        return 1;
-    }
-    if (!(int32_t)(intptr_t)(kinoko_sqrat_root_construct((void *)(&root), vm)))
-        return 0;
-    if (kinoko_sqrat_get(&root, "ChipLayout", chip_class) &&
-        kinoko_create_unbound_instance(vm, chip_class, begin + index, instance))
-        sq_pushobject(vm, kinoko_borrowed_object(instance[0], instance[1]));
-    else
-        sq_pushnull(vm);
-    kinoko_sqrat_release_pair(vm, instance);
-    kinoko_sqrat_release_pair(vm, chip_class);
-    kinoko_sqrat_object_release((void *)(&root));
-    return 1;
-}
-
 namespace {
 template<class T> T* native_instance_argument(SQVM* vm, int32_t* index = nullptr) {
     void* value = nullptr;
@@ -1224,6 +1186,34 @@ template<class T> T* native_instance_argument(SQVM* vm, int32_t* index = nullptr
         (index && SQ_FAILED(sq_getinteger(vm, 2, index)))) return nullptr;
     return static_cast<T*>(value);
 }
+}
+
+int32_t kinoko_map_chip_count(SQVM* vm) {
+    auto* layout = native_instance_argument<KinokoActLayout>(vm);
+    if (!layout) return 0;
+    sq_pushinteger(vm, kinoko::map::placement_count(layout));
+    return 1;
+}
+
+int32_t kinoko_map_get_chip_layout(SQVM* vm) {
+    int32_t index = -1;
+    auto* layout = native_instance_argument<KinokoActLayout>(vm, &index);
+    if (!layout) return 0;
+    if (index < 0 || index >= kinoko::map::placement_count(layout)) {
+        sq_pushnull(vm);
+        return 1;
+    }
+    LocalRoot root(vm);
+    if (!root.get()) return 0;
+    LocalPair klass(vm), instance(vm);
+    // A scripted class lookup may replace or shorten the placement array.
+    auto* placement = kinoko_sqrat_get(root.get(), "ChipLayout", klass.value)
+        ? kinoko::map::placement_at(layout, index) : nullptr;
+    if (placement && kinoko_create_unbound_instance(vm, klass.value, placement, instance.value))
+        sq_pushobject(vm, kinoko_borrowed_object(instance.value[0], instance.value[1]));
+    else
+        sq_pushnull(vm);
+    return 1;
 }
 
 int32_t kinoko_map_get_chip_by_position(SQVM* vm) {
@@ -1450,26 +1440,33 @@ extern "C" int32_t kinoko_register_map_layout_class(SQVM* machine) {
 
 
 int32_t kinoko_resource_get_chip_info(SQVM* vm) {
-    KinokoActResource* resource = nullptr; int32_t id = 0;
-    kinoko::act::LayerObjectRecord root{};
-    int32_t klass[2] = { static_cast<int32_t>(OT_NULL), 0 }, instance[2] = { static_cast<int32_t>(OT_NULL), 0 };
-    struct kinoko_mcd_chip *chip;
-    if (sq_getinstanceup(vm, 1, (SQUserPointer*)(&resource), kinoko_pointer(0)) < 0 || resource == 0 ||
-        sq_getinteger(vm, 2, (SQInteger*)(&id)) < 0)
-        return 0;
-    chip = kinoko_mcd_find_chip(kinoko::act::ChipResourceFields(resource).get(&kinoko::act::ChipResourceRecord::data), (uint32_t)id);
-    if (chip == nullptr || !(int32_t)(intptr_t)(kinoko_sqrat_root_construct((void *)(&root), vm))) {
+    int32_t id = 0;
+    auto* resource = native_instance_argument<KinokoActResource>(vm, &id);
+    if (!resource) return 0;
+    const kinoko::act::ChipResourceFields fields(resource);
+    const auto key = static_cast<uint32_t>(id);
+    auto* data = fields.get(&kinoko::act::ChipResourceRecord::data);
+    auto* chip = data && data->chips ? kinoko_mcd_find_chip(data, key) : nullptr;
+    if (!chip) {
         sq_pushnull(vm);
         return 1;
     }
-    if (kinoko_sqrat_get(&root, "ChipInfo", klass) &&
-        kinoko_create_unbound_instance(vm, klass, (void*)(chip->bytes), instance))
-        sq_pushobject(vm, kinoko_borrowed_object(instance[0], instance[1]));
-    else
-        sq_pushnull(vm);
-    kinoko_sqrat_release_pair(vm, klass);
-    kinoko_sqrat_release_pair(vm, instance);
-    kinoko_sqrat_object_release((void *)(&root));
+    const auto index = static_cast<uint32_t>(chip - data->chips);
+    LocalRoot root(vm);
+    LocalPair instance(vm), klass(vm);
+    if (root.get() && kinoko_sqrat_get(root.get(), "ChipInfo", klass.value)) {
+        // Reacquire the record after scripted lookup. Only rescan if the ID moved.
+        data = fields.get(&kinoko::act::ChipResourceRecord::data);
+        if (data && data->chips) {
+            chip = index < data->chip_count && data->chips[index].chip_id == key
+                ? &data->chips[index] : kinoko_mcd_find_chip(data, key);
+            if (chip && kinoko_create_unbound_instance(vm, klass.value, chip->bytes, instance.value)) {
+                sq_pushobject(vm, kinoko_borrowed_object(instance.value[0], instance.value[1]));
+                return 1;
+            }
+        }
+    }
+    sq_pushnull(vm);
     return 1;
 }
 
@@ -1540,16 +1537,15 @@ int32_t kinoko_get_act_resource_class(SQVM* vm, KinokoActResource* resource, int
     const auto* methods = kinoko::legacy::load<const void*>(resource);
     const bool mesh = methods == kinoko::mesh::resource_methods();
     if (!mesh && methods != kinoko_act_host_symbols()->chip_resource_vtable) {
+        if (kinoko_resource2d_class_pair[0] != OT_CLASS || !kinoko_resource2d_class_pair[1]) return 0;
         std::copy_n(kinoko_resource2d_class_pair, 2, out);
         kinoko_sqrat_retain_pair(vm, out);
-        return out[0] == OT_CLASS;
+        return 1;
     }
-    kinoko::act::LayerObjectRecord root{};
-    if (!kinoko_sqrat_root_construct(&root, vm)) return 0;
-    const auto ok = mesh ? kinoko_publish_mesh_resource_class(vm, &root, out)
-                         : kinoko_publish_chip_resource_class(vm, &root, out);
-    kinoko_sqrat_object_release(&root);
-    return ok;
+    LocalRoot root(vm);
+    if (!root.get()) return 0;
+    return mesh ? kinoko_publish_mesh_resource_class(vm, root.get(), out)
+                : kinoko_publish_chip_resource_class(vm, root.get(), out);
 }
 
 // Resource Object/Table publication recovered from 4467E0/446920 and the
@@ -1566,67 +1562,45 @@ int32_t kinoko_bind_original_resource(KinokoActResource* resource, void* object,
     SQVM* const vm = wrapper.get(&LayerObjectRecord::vm);
     if (!vm || (raw && (!name || !*name))) return static_cast<int32_t>(E_FAIL);
     if (!name || !*name) name = kinoko_string_data(ResourcePublicationView(resource).bytes(&ResourcePublicationRecord::name));
-    kinoko::act::LayerObjectRecord root{}; int32_t  klass[2] = { static_cast<int32_t>(OT_NULL), 0 }, instance[2] = { static_cast<int32_t>(OT_NULL), 0 };
-    if (!(int32_t)(intptr_t)(kinoko_sqrat_root_construct((void *)(&root), vm))) return static_cast<int32_t>(E_FAIL);
-    bool registered = kinoko_sqrat_get(&root, class_name, klass) && klass[0] == OT_CLASS;
-    if (!registered) {
-        kinoko_sqrat_release_pair(vm, klass);
+    LocalRoot root(vm);
+    if (!root.get()) return E_FAIL;
+    LocalPair klass(vm), instance(vm);
+    const auto find_class = [&] {
+        return kinoko_sqrat_get(root.get(), class_name, klass.value) && klass.value[0] == OT_CLASS;
+    };
+    if (!find_class()) {
+        kinoko_sqrat_release_pair(vm, klass.value);
         using Register = int32_t (__thiscall*)(KinokoActResource*, SQVM*);
         const auto* methods = kinoko::legacy::load<const unsigned char*>(resource);
-        registered = kinoko::legacy::load<Register>(methods + 24)(resource, vm) >= 0 &&
-            kinoko_sqrat_get(&root, class_name, klass) && klass[0] == OT_CLASS;
+        if (kinoko::legacy::load<Register>(methods + 24)(resource, vm) < 0 || !find_class()) return E_FAIL;
     }
-    bool ok = false;
-    if (registered) {
-        if (raw) {
-            ok = kinoko_create_unbound_instance(vm, klass, resource, instance) &&
-                kinoko_sqrat_raw_set_pair(vm, pair, name, instance);
-        } else {
-            ok = kinoko_create_bound_instance(vm, pair, name, klass, resource, instance);
-        }
-    }
-    kinoko_sqrat_release_pair(vm, instance);
-    kinoko_sqrat_release_pair(vm, klass);
-    kinoko_sqrat_object_release((void *)(&root));
-    return ok ? 0 : static_cast<int32_t>(E_FAIL);
+    const bool ok = raw
+        ? kinoko_create_unbound_instance(vm, klass.value, resource, instance.value) &&
+          kinoko_sqrat_raw_set_pair(vm, pair, name, instance.value)
+        : kinoko_create_bound_instance(vm, pair, name, klass.value, resource, instance.value);
+    return ok ? S_OK : E_FAIL;
 }
 
-int32_t kinoko_publish_act_resource_pairs(
-    SQVM* vm, const int32_t layer_pair[2],
-    const int32_t script_pair[2], KinokoActResource* resource)
-{
-    int32_t outer_pair[2] = { static_cast<int32_t>(OT_NULL), 0 };
-    int32_t script_resource_pair[2] = { static_cast<int32_t>(OT_NULL), 0 };
-    int32_t resource_class_pair[2] = { static_cast<int32_t>(OT_NULL), 0 };
-    int32_t null_pair[2] = { 0x01000001, 0 };
-
-    if (vm == 0 || layer_pair == nullptr || script_pair == nullptr)
-        return 0;
-    if (resource == 0) {
-        return kinoko_sqrat_raw_set_pair(vm, layer_pair, "resource", null_pair) &&
-               kinoko_sqrat_raw_set_pair(vm, script_pair, "resource", null_pair);
+int32_t kinoko_publish_act_resource_pairs(SQVM* vm, const int32_t layer[2],
+                                          const int32_t script[2], KinokoActResource* resource) {
+    if (!vm || !layer || !script) return 0;
+    if (!resource) {
+        const int32_t empty[2] = {OT_NULL, 0};
+        return kinoko_sqrat_raw_set_pair(vm, layer, "resource", empty) &&
+               kinoko_sqrat_raw_set_pair(vm, script, "resource", empty);
     }
-    if (!kinoko_get_act_resource_class(vm, resource, resource_class_pair))
-        return 0;
 
-    /* 4467E0 -> 448FB0 uses sq_newslot on the outer layer object. */
-    if (!kinoko_create_bound_instance(vm, layer_pair, "resource", resource_class_pair, (void*)(uintptr_t)(resource), outer_pair)) {
-        kinoko_sqrat_release_pair(vm, outer_pair);
-        kinoko_sqrat_release_pair(vm, resource_class_pair);
-        return 0;
+    LocalPair klass(vm);
+    if (!kinoko_get_act_resource_class(vm, resource, klass.value)) return 0;
+    // The outer instance uses sq_newslot. Release its temporary reference
+    // before creating the separate instance for the script's raw slot.
+    {
+        LocalPair outer(vm);
+        if (!kinoko_create_bound_instance(vm, layer, "resource", klass.value, resource, outer.value)) return 0;
     }
-    kinoko_sqrat_release_pair(vm, outer_pair);
-
-    /* 446920 -> 448910 uses sq_rawset on the script table. */
-    if (!kinoko_create_unbound_instance(vm, resource_class_pair, (void*)(uintptr_t)(resource), script_resource_pair) ||
-        !kinoko_sqrat_raw_set_pair(vm, script_pair, "resource", script_resource_pair)) {
-        kinoko_sqrat_release_pair(vm, script_resource_pair);
-        kinoko_sqrat_release_pair(vm, resource_class_pair);
-        return 0;
-    }
-    kinoko_sqrat_release_pair(vm, script_resource_pair);
-    kinoko_sqrat_release_pair(vm, resource_class_pair);
-    return 1;
+    LocalPair inner(vm);
+    return kinoko_create_unbound_instance(vm, klass.value, resource, inner.value) &&
+           kinoko_sqrat_raw_set_pair(vm, script, "resource", inner.value);
 }
 
 namespace {

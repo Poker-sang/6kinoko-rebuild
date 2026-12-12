@@ -4786,9 +4786,14 @@ static int test_map_registration(int32_t vm, int32_t *root) {
     CHECK(chips[1] == -3 && chips[2] == 19);
     CHECK(((float*)chips)[3] == -3.75f && ((float*)chips)[4] == 2.5f);
     chips[1] = 12; chips[9] = 34;
-    layout[66] = PTR(chips); layout[67] = PTR(chips+16);
+    layout[67] = PTR(chips+16);
+    CHECK(execute_source(vm, root+2,
+        "if(testMapLayout.chipCount!=0 || testMapLayout.GetChipLayout(0)!=null) throw 3;\n"));
+    layout[66] = PTR(chips);
     CHECK(execute_source(vm, root+2,
         "if(testMapLayout.left!=12 || testMapLayout.right!=34 || testMapLayout.chipCount!=2) throw 3;\n"
+        "if(testMapLayout.GetChipLayout(-1)!=null || testMapLayout.GetChipLayout(2)!=null) throw 4;\n"
+        "if(testMapLayout.GetChipLayout(1).left!=34) throw 5;\n"
         "delete testMapLayout; delete testChipLayout;\n"));
     CHECK(sq_gettop(kinoko_vm(vm)) == top);
     puts("PASS: original map registry, empty bounds and asymmetric fractional chip setters");
@@ -5637,6 +5642,9 @@ static int test_chip_resource_registration(int32_t vm, int32_t *root) {
     sq_remove(kinoko_vm(vm), -2);
     CHECK(SQ_SUCCEEDED(sq_newslot(kinoko_vm(vm), -3, SQFalse)));
     sq_settop(kinoko_vm(vm), top);
+    data.chips = NULL;
+    CHECK(execute_source(vm, root+2, "if(testChipResource.GetChipInfo(7)!=null) throw 1;\n"));
+    data.chips = &chip;
     CHECK(execute_source(vm, root+2,
         "local info=testChipResource.GetChipInfo(7);\n"
         "info.flag0=6; info.flag1=123;\n"
@@ -5680,6 +5688,13 @@ static int test_texture_resource_registration(int32_t vm, int32_t *root) {
         int32_t delegate[2] = {OT_NULL, 0}, published[2] = {OT_NULL, 0};
         CHECK(kinoko_sqrat_new_table(machine, probe + 2));
         CHECK(kinoko_sqrat_new_table(machine, delegate));
+        /* A non-class cache entry must not replace the caller's output. */
+        int32_t saved_class[2], result[2] = {OT_INTEGER, 42};
+        memcpy(saved_class, kinoko_resource2d_class_pair, sizeof saved_class);
+        memcpy(kinoko_resource2d_class_pair, delegate, sizeof delegate);
+        CHECK(!kinoko_get_act_resource_class(machine, (KinokoActResource*)resource, result));
+        memcpy(kinoko_resource2d_class_pair, saved_class, sizeof saved_class);
+        CHECK(result[0] == OT_INTEGER && result[1] == 42);
         CHECK(kinoko_sqrat_set_native_closure(machine, delegate, "_newslot",
             (void *)(intptr_t)accept_texture_class, NULL, 0));
         CHECK(kinoko_sqrat_set_delegate(machine, probe + 2, delegate));
@@ -5688,6 +5703,9 @@ static int test_texture_resource_registration(int32_t vm, int32_t *root) {
         CHECK(texture_publications == before + 1);
         CHECK(kinoko_sqrat_get(probe, "CActResource2D", published));
         CHECK(published[0] == OT_CLASS && published[1] == kinoko_resource2d_class_pair[1]);
+        CHECK(kinoko_get_act_resource_class(machine, (KinokoActResource*)resource, result));
+        CHECK(result[0] == OT_CLASS && result[1] == published[1]);
+        kinoko_sqrat_release_pair(machine, result);
         kinoko_sqrat_release_pair(machine, published);
         kinoko_sqrat_release_pair(machine, delegate);
         kinoko_sqrat_release_pair(machine, probe + 2);
