@@ -319,6 +319,9 @@ int main() {
         field(raw,OT_BOOL,"flag"); raw.push_back(1);
         field(raw,OT_FLOAT,"real"); word(raw,0x3fa00000); // IEEE 1.25
         field(raw,OT_STRING,"text"); text(raw,"fixture");
+        field(raw,OT_STRING,"empty"); word(raw,0);
+        field(raw,OT_STRING,"embedded"); word(raw,3);
+        raw.insert(raw.end(), {'a',0,'b'});
         field(raw,OT_TABLE,"nested"); field(raw,OT_INTEGER,"n"); word(raw,42); word(raw,OT_NULL);
         field(raw,OT_ARRAY,"array"); word(raw,3);
         word(raw,OT_INTEGER); word(raw,OT_INTEGER); word(raw,0); word(raw,uint32_t(-9));
@@ -326,6 +329,7 @@ int main() {
         word(raw,OT_NULL); word(raw,OT_NULL);
         encoded_fixture(golden,raw);
         require(file_call(vm,golden,"golden",false),"load independent wire fixture");
+        evaluate(vm,"assert(golden.empty.len()==0 && golden.embedded==\"a\");");
         evaluate(vm,"assert(golden.flag && golden.real==1.25 && golden.text==\"fixture\"); assert(golden.nested.n==42); assert(golden.array.len()==3 && golden.array[0]==-9 && golden.array[1]==null && golden.array[2]==false);");
         // Buffer exhaustion must leave the prior save intact.
         const auto previous_save = read_bytes(saved);
@@ -349,6 +353,9 @@ int main() {
         require(!file_call(vm,bad,"blank",false),"short encoded payload fails");
         raw.clear(); word(raw,OT_INTEGER); // Missing key tag/value, valid compressed envelope.
         encoded_fixture(bad,raw); require(!file_call(vm,bad,"blank",false),"truncated table fails");
+        raw.clear(); field(raw,OT_STRING,"missing"); word(raw,0x1000000);
+        encoded_fixture(bad,raw);
+        require(!file_call(vm,bad,"blank",false),"declared string must fit in the remaining input");
         require(sq_gettop(vm)==0,"final stack balance");
         std::puts("PASS: savedata file roundtrip, independent wire fixtures, scalar widths and file failures");
     } catch(const std::exception& error) {
