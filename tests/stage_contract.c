@@ -4589,9 +4589,13 @@ static int test_string_layout_lifetime(void) {
 
 static int test_string_glyph_cache(void) {
     int32_t layout[65]={0};
-    (int32_t)(intptr_t)kinoko_construct_string_layout((KinokoStringLayout*)(uintptr_t)(PTR(layout)));
-    int32_t* atlas=(int32_t*)(intptr_t)(int32_t)(intptr_t)kinoko_string_append_atlas((KinokoStringLayout*)(uintptr_t)(PTR(layout)));
-    atlas[(24+344)/4]=PTR(malloc(32));
+    KinokoStringLayout* source = (KinokoStringLayout*)layout;
+    CHECK(kinoko_construct_string_layout(source) == source);
+    int32_t* atlas = kinoko_string_append_atlas(source);
+    unsigned char* bitmap = malloc(32);
+    CHECK(atlas && bitmap);
+    memset(bitmap, 0x5a, 32);
+    atlas[(24+344)/4] = PTR(bitmap);
     atlas[5]=4;atlas[108]=2;
     layout[6]=layout[13]=15;
     kinoko_string_assign_cstr(layout+1,"AB");
@@ -4599,16 +4603,21 @@ static int test_string_glyph_cache(void) {
     layout[22]=19;
     const int32_t storage=layout[44];
     for(int i=0;i<2;++i) {
-        int32_t* glyph=(int32_t*)(intptr_t)(int32_t)(intptr_t)kinoko_string_append_glyph((KinokoStringLayout*)(uintptr_t)(PTR(layout)));
+        int32_t* glyph = kinoko_string_append_glyph(source);
         glyph[2]=4;glyph[63]=PTR(atlas);
     }
-    CHECK(kinoko_string_prune_atlases((KinokoStringLayout*)layout)==1 && kinoko_string_atlas_size((KinokoStringLayout*)(uintptr_t)(PTR(layout)))==1);
-    CHECK(kinoko_string_rebuild_queue((KinokoStringLayout*)layout)==1);
-    CHECK(kinoko_string_atlas_size((KinokoStringLayout*)(uintptr_t)(PTR(layout)))==0);
-    CHECK(layout[44]==storage && kinoko_string_queue_size((KinokoStringLayout*)(uintptr_t)(PTR(layout)))==0);
+    KinokoStringLayout* clone = kinoko_method_clone_string_layout(source, NULL);
+    CHECK(clone && !kinoko_string_atlas_size(clone) && !kinoko_string_queue_size(clone));
+    kinoko_method_delete_string_layout(clone, NULL, 1);
+    CHECK(kinoko_string_queue_size(source) == 2 && atlas[108] == 2);
+    CHECK(atlas[(24+344)/4] == PTR(bitmap) && bitmap[0] == 0x5a && bitmap[31] == 0x5a);
+    CHECK(kinoko_string_prune_atlases(source)==1 && kinoko_string_atlas_size(source)==1);
+    CHECK(kinoko_string_rebuild_queue(source)==1);
+    CHECK(kinoko_string_atlas_size(source)==0);
+    CHECK(layout[44]==storage && kinoko_string_queue_size(source)==0);
     CHECK(layout[5]==0 && layout[12]==4 && memcmp(kinoko_string_data((const void*)(intptr_t)(PTR(layout)+32)),"ABCD",5)==0);
     CHECK(((unsigned char*)layout)[228]==1 && layout[51]==0 && layout[52]==0 && layout[53]==0 && layout[54]==19);
-    kinoko_clear_string_layout((KinokoStringLayout*)(uintptr_t)(PTR(layout)));
+    kinoko_clear_string_layout(source);
     puts("PASS: native glyph deque protects live atlas; rebuild releases references/storage and preserves text order");
     return 0;
 }

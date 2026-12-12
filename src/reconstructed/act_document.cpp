@@ -96,21 +96,19 @@ KinokoActLayout* kinoko_construct_c2dlayout(KinokoActLayout* layout) {
 
 KinokoActLayout* kinoko_act_make_layout(KinokoArchiveReader* reader_ptr)
 {
-    auto layout = std::unique_ptr<KinokoActLayout, decltype(&std::free)>(
-        static_cast<KinokoActLayout *>(std::calloc(1u, sizeof(kinoko::act::Layout2DRecord))),
-        &std::free);
-    if (!layout || !(int32_t)(intptr_t)kinoko_construct_c2dlayout((KinokoActLayout*)(layout.get()))) return 0;
+    kinoko::legacy::Allocation<KinokoActLayout> layout(
+        static_cast<KinokoActLayout*>(std::calloc(1, sizeof(kinoko::act::Layout2DRecord))));
+    if (!layout || !kinoko_construct_c2dlayout(layout.get())) return nullptr;
     // 42C030 borrows the layout and the active reader pointer slot.
-    if (!kinoko_act_read_layout2d_properties(layout.get(), (KinokoArchiveReader**)(uintptr_t)(&reader_ptr), 1)) return 0;
+    if (!kinoko_act_read_layout2d_properties(layout.get(), &reader_ptr, 1)) return nullptr;
     return layout.release();
 }
 
 KinokoActLayout* kinoko_act_make_map_layout(KinokoArchiveReader* reader_ptr)
 {
-    auto layout = std::unique_ptr<KinokoActLayout, decltype(&std::free)>(
-        static_cast<KinokoActLayout *>(std::calloc(1u, sizeof(kinoko::act::MapLayoutRecord))),
-        &std::free);
-    if (!layout) return 0;
+    kinoko::legacy::Allocation<KinokoActLayout> layout(
+        static_cast<KinokoActLayout*>(std::calloc(1, sizeof(kinoko::act::MapLayoutRecord))));
+    if (!layout) return nullptr;
     kinoko::act::MapLayoutView record(layout.get());
     record.set(&kinoko::act::MapLayoutRecord::methods,
         kinoko_act_host_symbols()->map_layout_vtable);
@@ -211,31 +209,30 @@ int32_t kinoko_act_load_key(KinokoActKey* key, KinokoArchiveReader* reader_ptr,
     }
     if(layout_type==kinoko::mesh::layout_type()) {
         layout = reinterpret_cast<KinokoActLayout *>(kinoko::mesh::create_layout());
-        if (layout && !kinoko_act_read_layout3d_properties(layout, (KinokoArchiveReader**)(uintptr_t)(&reader_ptr), version)) {
+        if (layout && !kinoko_act_read_layout3d_properties(layout, &reader_ptr, version)) {
             std::free(layout);
             layout = nullptr;
         }
     } else if(layout_type==0x9e695d47u) {
         // Original Boost hash of .?AVCStringLayout@@; use the genuine native
         // reader through its recovered holder/version ABI.
-        layout = static_cast<KinokoActLayout *>(std::calloc(1, sizeof(kinoko::act::StringLayoutRecord)));
-        if (layout) {
-            (int32_t)(intptr_t)kinoko_construct_string_layout((KinokoStringLayout*)(layout));
-            if (!kinoko_string_read_properties(reinterpret_cast<KinokoStringLayout *>(layout), (KinokoArchiveReader**)(uintptr_t)(&reader_ptr), version)) {
-                kinoko_clear_string_layout((KinokoStringLayout*)(layout));
-                std::free(layout);
-                layout = nullptr;
-            }
+        kinoko::legacy::Allocation<KinokoStringLayout> text(
+            static_cast<KinokoStringLayout*>(std::calloc(1, sizeof(kinoko::act::StringLayoutRecord))));
+        if (!kinoko_construct_string_layout(text.get())) return 0;
+        if (!kinoko_string_read_properties(text.get(), &reader_ptr, version)) {
+            kinoko_clear_string_layout(text.get());
+            return 0;
         }
+        layout = reinterpret_cast<KinokoActLayout*>(text.release());
     } else if (layout_type == 0xc9ca5c20u) {
-        layout = reinterpret_cast<KinokoActLayout*>(kinoko_act_make_map_layout(reader_ptr));
-        if (layout && !kinoko_act_read_map_records((KinokoActLayout*)(uintptr_t)(address(layout)), reader_ptr)) {
-            kinoko_act_free_map_records((KinokoActLayout*)(uintptr_t)(address(layout)));
+        layout = kinoko_act_make_map_layout(reader_ptr);
+        if (layout && !kinoko_act_read_map_records(layout, reader_ptr)) {
+            kinoko_act_free_map_records(layout);
             std::free(layout);
             layout = nullptr;
         }
     } else {
-        layout = reinterpret_cast<KinokoActLayout*>(kinoko_act_make_layout(reader_ptr));
+        layout = kinoko_act_make_layout(reader_ptr);
     }
     if (!layout) return 0;
     kinoko::act::KeyView(key).set(&kinoko::act::KeyRecord::layout, layout);

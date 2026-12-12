@@ -128,16 +128,13 @@ extern "C" void* kinoko_string_append_glyph(KinokoStringLayout* layout) {
     return q.back().bytes;
 }
 
-// 43EC30 copies deque values without adjusting atlas references; 43EB80
-// immediately destroys that copied queue without decrementing references.
-extern "C" void kinoko_string_copy_queue_storage(KinokoStringLayout* object,KinokoStringLayout* source) {
-    assign(queue(object),queue(source));
-}
 extern "C" void kinoko_string_drop_queue_storage(KinokoStringLayout* object) {
     queue(object).clear();
 }
 
-extern "C" void kinoko_string_queue_construct(KinokoStringLayout* object) { set_storage(object,new Deque); }
+extern "C" void kinoko_string_queue_construct(KinokoStringLayout* object) noexcept(false) {
+    set_storage(object, new Deque);
+}
 extern "C" void kinoko_string_queue_destroy(KinokoStringLayout* object) { delete storage(object);set_storage(object,nullptr); }
 extern "C" uint32_t kinoko_string_queue_size(KinokoStringLayout* object) { return static_cast<uint32_t>(queue(object).size()); }
 extern "C" void* kinoko_string_queue_at(KinokoStringLayout* object,uint32_t index) { return queue(object).at(index).bytes; }

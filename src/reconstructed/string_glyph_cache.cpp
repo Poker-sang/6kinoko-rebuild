@@ -6,18 +6,15 @@
 #include "kinoko/act_layout_records.hpp"
 #include "kinoko/string_atlas_records.hpp"
 #include "kinoko/string_font_renderer_records.hpp"
-#include <stdexcept>
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
-#include <new>
+#include <memory>
 #include <string>
 #include <vector>
 
 
 namespace {
-using kinoko::legacy::field;
-using kinoko::legacy::pointer;
 using kinoko::legacy::StringView;
 
 // 445230 / 423F00: the original assignment copies pixel pointers, not pixel
@@ -78,6 +75,16 @@ Atlases* atlases(KinokoStringLayout* layout) {
 void set_atlases(KinokoStringLayout* layout,Atlases* value) {
     const kinoko::native::RecordView<LayoutRecord> record(layout);
     record.set(&LayoutRecord::atlas_owner,static_cast<void*>(value));
+}
+
+void destroy_storage(KinokoStringLayout* layout) {
+    kinoko_string_queue_destroy(layout);
+    delete atlases(layout);
+    set_atlases(layout, nullptr);
+    const kinoko::native::RecordView<LayoutRecord> text(layout);
+    // Original 43EA10 releases face, pending and displayed text in that order.
+    for (auto member : {&LayoutRecord::face, &LayoutRecord::pending, &LayoutRecord::text})
+        StringView(text.bytes(member)).destroy();
 }
 
 }
@@ -142,6 +149,7 @@ extern "C" int32_t kinoko_string_rebuild_queue(KinokoStringLayout* receiver) {
 // 43E890 ends at 43EA0F. RetDec erroneously included 43EA10's destructor
 // after its allocation-failure throw and lost the constructor's ECX receiver.
 extern "C" KinokoStringLayout* kinoko_construct_string_layout(KinokoStringLayout* layout) {
+    if (!layout) return nullptr;
     using Layout=kinoko::act::StringLayoutRecord;
     using StringRecord=kinoko::legacy::StringRecord;
     const kinoko::native::RecordView<Layout> text(layout);
@@ -158,11 +166,21 @@ extern "C" KinokoStringLayout* kinoko_construct_string_layout(KinokoStringLayout
     std::memset(text.bytes(&Layout::atlas_slots),0,2*sizeof(uint32_t));
     text.set(&Layout::glyph_owner,static_cast<void*>(nullptr));
     std::memset(text.bytes(&Layout::glyph_slots),0,4*sizeof(uint32_t));
-    set_atlases(layout,new Atlases);
-    kinoko_string_queue_construct(layout);
+    try {
+        auto pages = std::make_unique<Atlases>();
+        kinoko_string_queue_construct(layout);
+        set_atlases(layout, pages.release());
+    } catch (...) {
+        return nullptr;
+    }
     // Original CP932 face name, 13 bytes before its NUL terminator.
     static const char face[]="\x82\x6c\x82\x72\x20\x83\x53\x83\x56\x83\x62\x83\x4e";
-    StringView(text.bytes(&Layout::face)).assign(face,13);
+    const StringView name(text.bytes(&Layout::face));
+    name.assign(face, sizeof(face) - 1);
+    if (name.length() != sizeof(face) - 1) {
+        destroy_storage(layout);
+        return nullptr;
+    }
     text.set(&Layout::alpha,1.0f);
     text.set(&Layout::layer,static_cast<KinokoActLayer*>(nullptr));
     text.set(&Layout::blend,1);
@@ -193,30 +211,23 @@ extern "C" KinokoStringLayout* kinoko_construct_string_layout(KinokoStringLayout
 
 extern "C" void kinoko_clear_string_layout(KinokoStringLayout* layout) {
     using Layout=kinoko::act::StringLayoutRecord;
-    using StringRecord=kinoko::legacy::StringRecord;
     const kinoko::native::RecordView<Layout> text(layout);
     text.set(&Layout::methods,kinoko_string_layout_methods());
     StringView(text.bytes(&Layout::text)).assign("",0);
     StringView(text.bytes(&Layout::pending)).assign("",0);
     kinoko_string_rebuild_queue(layout);
     kinoko_string_prune_atlases(layout);
-    kinoko_string_queue_destroy(layout);
-    delete atlases(layout);set_atlases(layout,nullptr);
-    // Original 43EA10 releases face, pending and displayed text in that order.
-    for(auto member : {&Layout::face,&Layout::pending,&Layout::text}) {
-        const kinoko::native::RecordView<StringRecord> string(text.bytes(member));
-        StringView(string.data()).destroy();
-        string.set(&StringRecord::capacity,uint32_t{15});
-        string.set(&StringRecord::length,uint32_t{0});
-        string.bytes(&StringRecord::characters)[0]=0;
-    }
+    destroy_storage(layout);
 }
 
 extern "C" KinokoStringLayout* __fastcall kinoko_method_delete_string_layout(KinokoStringLayout* object,void*,unsigned char flags) {
     if(flags&2) {
         auto* bytes=reinterpret_cast<unsigned char*>(object);
         const uint32_t count=kinoko::legacy::load<uint32_t>(bytes-sizeof(uint32_t));
-        for(uint32_t i=count;i>0;--i) kinoko_clear_string_layout((KinokoStringLayout*)(uintptr_t)(reinterpret_cast<KinokoStringLayout*>(bytes+(i-1)*sizeof(kinoko::act::StringLayoutRecord))));
+        for (uint32_t i = count; i > 0; --i) {
+            auto* element = bytes + (i - 1) * sizeof(LayoutRecord);
+            kinoko_clear_string_layout(reinterpret_cast<KinokoStringLayout*>(element));
+        }
         if(flags&1) std::free(bytes-sizeof(uint32_t));
         return reinterpret_cast<KinokoStringLayout*>(bytes-sizeof(uint32_t));
     }
@@ -232,30 +243,41 @@ extern "C" void* kinoko_string_append_atlas(KinokoStringLayout* layout) {
 extern "C" uint32_t kinoko_string_atlas_size(KinokoStringLayout* layout) { return static_cast<uint32_t>(atlases(layout)->size()); }
 extern "C" void* kinoko_string_atlas_at(KinokoStringLayout* layout,uint32_t index) { return atlases(layout)->at(index).bytes; }
 
-extern "C" void kinoko_string_copy_queue_storage(KinokoStringLayout* object,KinokoStringLayout* source);
-extern "C" void kinoko_string_drop_queue_storage(KinokoStringLayout* object);
 extern "C" KinokoStringLayout* __fastcall kinoko_method_clone_string_layout(KinokoStringLayout* source,void*) {
-    using kinoko::legacy::address;
-    auto* out=static_cast<KinokoStringLayout*>(std::malloc(sizeof(kinoko::act::StringLayoutRecord)));
-    if(!out) return 0;
-    kinoko_construct_string_layout((KinokoStringLayout*)(uintptr_t)(out));
-    // 43EC30: three independent strings, scalar style fields, atlas/deque
-    // assignment, and all 60 tail bytes. Padding 129..131 remains untouched.
+    if (!source) return nullptr;
+    kinoko::legacy::Allocation<KinokoStringLayout> storage(
+        static_cast<KinokoStringLayout*>(std::malloc(sizeof(LayoutRecord))));
+    auto* out = kinoko_construct_string_layout(storage.get());
+    if (!out) return nullptr;
+    // 43EC30 immediately drops both copied caches (43EB80). Preserve the
+    // reserved space without destroying a shallow copy of the source bitmap.
+    const auto dispose = [](KinokoStringLayout* layout) {
+        destroy_storage(layout);
+        std::free(layout);
+    };
+    std::unique_ptr<KinokoStringLayout, decltype(dispose)> clone(storage.release(), dispose);
+    try {
+        atlases(out)->reserve(atlases(source)->size());
+    } catch (...) {
+        return nullptr;
+    }
     using Layout=kinoko::act::StringLayoutRecord;
     const kinoko::native::RecordView<Layout> target(out), origin(source);
-    for(auto member : {&Layout::text,&Layout::pending,&Layout::face})
-        StringView(target.bytes(member)).assign(StringView(origin.bytes(member)),0,UINT32_MAX);
-    std::copy_n(origin.bytes(&Layout::font_height),40,target.bytes(&Layout::font_height));
+    for (auto member : {&Layout::text, &Layout::pending, &Layout::face}) {
+        const StringView from(origin.bytes(member)), to(target.bytes(member));
+        to.assign(from, 0, UINT32_MAX);
+        if (to.length() != from.length() || std::memcmp(to.data(), from.data(), from.length()) != 0)
+            return nullptr;
+    }
+    // Copy the style and tail fields without touching padding or cache owners.
+    std::copy_n(origin.bytes(&Layout::font_height), offsetof(Layout, edge) - offsetof(Layout, font_height),
+                target.bytes(&Layout::font_height));
     target.set(&Layout::edge,origin.get(&Layout::edge));
-    std::copy_n(origin.bytes(&Layout::alignment),28,target.bytes(&Layout::alignment));
-    *atlases(out)=*atlases(source);
-    kinoko_string_copy_queue_storage((KinokoStringLayout*)(uintptr_t)(out), source);
-    std::copy_n(origin.bytes(&Layout::next_glyph_id),60,target.bytes(&Layout::next_glyph_id));
-    // 43EB80 clears cloned atlas values (retains vector capacity, no texture
-    // Release), then frees deque blocks/map while retaining its own proxy.
-    atlases(out)->clear();
-    kinoko_string_drop_queue_storage((KinokoStringLayout*)(uintptr_t)(out));
-    return out;
+    std::copy_n(origin.bytes(&Layout::alignment), offsetof(Layout, atlas_owner) - offsetof(Layout, alignment),
+                target.bytes(&Layout::alignment));
+    std::copy_n(origin.bytes(&Layout::next_glyph_id), sizeof(Layout) - offsetof(Layout, next_glyph_id),
+                target.bytes(&Layout::next_glyph_id));
+    return clone.release();
 }
 extern "C" KinokoStringLayout* __fastcall kinoko_method_destroy_string_layout(KinokoStringLayout* object,void*) {
     return object?kinoko_method_delete_string_layout(object, nullptr, 1):0;

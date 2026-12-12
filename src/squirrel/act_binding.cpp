@@ -698,8 +698,11 @@ template<bool string_layout> KinokoActLayer* create_layer(KinokoActRuntime* play
     constexpr auto layout_size = string_layout ? sizeof(StringLayoutRecord) : sizeof(Layout2DRecord);
     kinoko::legacy::Allocation<KinokoActLayout> storage(static_cast<KinokoActLayout*>(std::calloc(1, layout_size)));
     if (!storage) return nullptr;
-    if constexpr (string_layout) kinoko_construct_string_layout(reinterpret_cast<KinokoStringLayout*>(storage.get()));
-    else kinoko_construct_c2dlayout(storage.get());
+    if constexpr (string_layout) {
+        if (!kinoko_construct_string_layout(reinterpret_cast<KinokoStringLayout*>(storage.get()))) return nullptr;
+    } else {
+        kinoko_construct_c2dlayout(storage.get());
+    }
     std::unique_ptr<KinokoActLayout, decltype(clear_layout)> layout(storage.release(), clear_layout);
     key->methods = kinoko_act_host_symbols()->key_vtable;
     key->script_name.capacity = kinoko::legacy::StringView::inline_capacity;
