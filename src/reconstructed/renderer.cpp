@@ -27,7 +27,10 @@ extern "C" int32_t kinoko_renderer_initialize(void) {
     }
     kinoko_renderer.device = kinoko_graphics.device;
     kinoko_trace("401ae0:pre-list");
-    kinoko_add_device_listener((KinokoDeviceListener *)&kinoko_renderer);
+    if (!kinoko_add_device_listener(reinterpret_cast<KinokoDeviceListener*>(&kinoko_renderer))) {
+        kinoko_renderer.device = nullptr;
+        return 0;
+    }
     kinoko_trace("401ae0:post-list");
     kinoko_renderer.clear_color = 0;
     kinoko_renderer.present_pending = 0;
@@ -42,11 +45,11 @@ extern "C" int32_t kinoko_renderer_initialize(void) {
     kinoko_trace(FAILED(hr) ? "401ae0:clear-2-failed" :
                  "401ae0:clear-2-ok");
     hr = device->GetRenderTarget(0, &render_target);
-    kinoko_renderer.backbuffer = render_target;
+    kinoko_renderer.backbuffer = SUCCEEDED(hr) ? render_target : nullptr;
     kinoko_trace(FAILED(hr) ? "401ae0:get-render-target-failed" :
                  "401ae0:get-render-target-ok");
     hr = device->GetDepthStencilSurface(&depth_stencil);
-    kinoko_renderer.depth_stencil = depth_stencil;
+    kinoko_renderer.depth_stencil = SUCCEEDED(hr) ? depth_stencil : nullptr;
     kinoko_trace(FAILED(hr) ? "401ae0:get-depth-stencil-failed" :
                  "401ae0:get-depth-stencil-ok");
     return 1;

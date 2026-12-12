@@ -127,7 +127,7 @@ bool initialize(const Configuration& configuration) {
     if (configuration.graphics) {
         if (!kinoko_graphics_create(configuration.window, configuration.width, configuration.height)) return false;
         state.graphics_initialized = true;
-        kinoko_renderer_initialize();
+        if (!kinoko_renderer_initialize()) return false;
         state.renderer_initialized = true;
     }
     if (!initialize_input_audio(configuration)) return false;

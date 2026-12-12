@@ -1,5 +1,5 @@
 #include "kinoko/critical_section.h"
-// Compiled with the build; execution is reserved for the user.
+// Synthetic device and COM interfaces. No graphics hardware is required.
 #define CINTERFACE
 #include "kinoko/renderer.h"
 #include "kinoko/render_target.h"
@@ -19,6 +19,7 @@ HRESULT WINAPI D3DXCreateTexture(IDirect3DDevice9*,UINT,UINT,UINT,DWORD,D3DFORMA
 }
 static std::vector<int> calls;
 static HRESULT reset_result=S_OK;
+static HRESULT depth_result=S_OK;
 static IDirect3DSwapChain9 chain{};
 static IDirect3DSurface9 surface{};
 static HRESULT STDMETHODCALLTYPE reset(IDirect3DDevice9*,D3DPRESENT_PARAMETERS*) { calls.push_back(3);return reset_result; }
@@ -30,7 +31,11 @@ static ULONG STDMETHODCALLTYPE release_surface(IDirect3DSurface9*) { calls.push_
 static HRESULT STDMETHODCALLTYPE get_surface(IDirect3DTexture9*,UINT,IDirect3DSurface9** out) { calls.push_back(6);*out=&surface;return S_OK; }
 static HRESULT STDMETHODCALLTYPE bind(IDirect3DDevice9*,DWORD,IDirect3DSurface9*) { calls.push_back(7);return E_FAIL; }
 static HRESULT STDMETHODCALLTYPE render_surface(IDirect3DDevice9*,DWORD,IDirect3DSurface9** out) { calls.push_back(9);*out=&surface;return S_OK; }
-static HRESULT STDMETHODCALLTYPE depth_surface(IDirect3DDevice9*,IDirect3DSurface9** out) { calls.push_back(10);*out=&surface;return S_OK; }
+static HRESULT STDMETHODCALLTYPE depth_surface(IDirect3DDevice9*,IDirect3DSurface9** out) {
+    calls.push_back(10);
+    if (SUCCEEDED(depth_result)) *out = &surface;
+    return depth_result;
+}
 static HRESULT STDMETHODCALLTYPE texture(IDirect3DDevice9*,DWORD stage,IDirect3DBaseTexture9* value) { calls.push_back(value ? -1 : 100+stage);return S_OK; }
 static HRESULT STDMETHODCALLTYPE state(IDirect3DDevice9*,D3DRENDERSTATETYPE type,DWORD value) { calls.push_back(1000+type);calls.push_back(value);return S_OK; }
 static HRESULT STDMETHODCALLTYPE sampler(IDirect3DDevice9*,DWORD,D3DSAMPLERSTATETYPE type,DWORD value) { calls.push_back(2000+type);calls.push_back(value);return S_OK; }
@@ -55,6 +60,7 @@ int main() {
     auto *listener=reinterpret_cast<KinokoDeviceListener*>(&kinoko_renderer);
     kinoko_graphics.factory=&factory;kinoko_graphics.device=&device;kinoko_graphics.swap_chain=&chain;
     kinoko_graphics.present.Windowed=TRUE;kinoko_graphics.display.Format=D3DFMT_R5G6B5;
+    CHECK(!kinoko_add_device_listener(nullptr));
     CHECK(kinoko_add_device_listener(listener)==1);
     CHECK(kinoko_add_device_listener(listener)==0);
     CHECK(kinoko_graphics_reset()==1);
@@ -83,6 +89,22 @@ int main() {
     CHECK(kinoko_renderer.present_pending==0);
     calls.clear();CHECK(kinoko_renderer_before_reset(&kinoko_renderer,nullptr)==17);
     CHECK((calls==std::vector<int>{8,8}) && kinoko_renderer.backbuffer==&surface);
+    // Reset failure skips reacquisition. Neither retry nor shutdown may
+    // release or bind the stale slot contents a second time.
+    callbacks = {kinoko_renderer_before_reset, kinoko_renderer_after_reset};
+    CHECK(kinoko_add_device_listener(listener));
+    kinoko_graphics.cooperative_status = D3DERR_DEVICENOTRESET;
+    CHECK(!kinoko_graphics_reset() && !kinoko_graphics_reset());
+    CHECK(!kinoko_renderer_before_reset(&kinoko_renderer, nullptr));
+    CHECK(kinoko_set_render_target(0) == E_FAIL);
+    CHECK((calls == std::vector<int>{8,8,3,3}));
+    depth_result = E_FAIL;
+    CHECK(kinoko_renderer_after_reset(&kinoko_renderer, nullptr) == 23);
+    CHECK(kinoko_renderer.backbuffer == &surface && !kinoko_renderer.depth_stencil);
+    calls.clear();
+    CHECK(!kinoko_renderer_before_reset(&kinoko_renderer, nullptr));
+    CHECK((calls == std::vector<int>{8}));
+    kinoko_remove_device_listener(listener);
     DeleteCriticalSection(&kinoko_graphics_lock.native);
     return 0;
 }

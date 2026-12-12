@@ -13,21 +13,21 @@
 #include <algorithm>
 #include <set>
 #include <list>
-#include <stdexcept>
-#include "kinoko/legacy_abi.h"
+#include <new>
 extern "C" {
 
 HRESULT WINAPI D3DXCreateTexture(IDirect3DDevice9*,UINT,UINT,UINT,DWORD,
                                 D3DFORMAT,D3DPOOL,IDirect3DTexture9**);
 }
 namespace {
-using kinoko::legacy::field;
-using kinoko::legacy::pointer;
 // 401DC0 -> 402670/402360 stores the unsigned handle as a 20-byte set-node
 // value. It does not AddRef/retain the texture; the set owns only its nodes.
 std::set<uint32_t> render_targets;
 std::set<uint32_t> depth_targets;
 std::list<KinokoDeviceListener *> device_listeners;
+// The singleton's ABI keeps the old slot bits between Release and Reset.
+// A failed Reset can be followed by another attempt or by shutdown.
+bool surfaces_released = false;
 using GraphicsLock=kinoko::graphics::Lock;
 int32_t create(uint32_t width,uint32_t height) {
     if(kinoko_graphics.capabilities.TextureCaps&0x20) width=height=(std::max)(width,height);
@@ -45,14 +45,19 @@ int32_t create(uint32_t width,uint32_t height) {
 }
 }
 extern "C" void kinoko_initialize_renderer_sets(void) {
-    render_targets.clear();depth_targets.clear();
+    render_targets.clear();
+    depth_targets.clear();
+    surfaces_released = false;
 }
 extern "C" int32_t kinoko_set_render_target(int32_t handle) {
     // 401E60 selects level zero, releases the temporary surface reference,
     // and restores the renderer's cached backbuffer for handle zero.
     auto* device=kinoko_renderer.device;
     if(!device) return E_FAIL;
-    if(!handle) return device->SetRenderTarget(0,kinoko_renderer.backbuffer);
+    if (!handle) {
+        if (surfaces_released || !kinoko_renderer.backbuffer) return E_FAIL;
+        return device->SetRenderTarget(0, kinoko_renderer.backbuffer);
+    }
     if(handle<0 || handle>=KINOKO_TEXTURE_CAPACITY) return E_INVALIDARG;
     auto* texture=static_cast<IDirect3DTexture9*>(kinoko_texture_slots[handle].texture);
     if(!texture) return E_INVALIDARG;
@@ -79,10 +84,14 @@ extern "C" int32_t __fastcall kinoko_method_create_render_target(KinokoActResour
 // 401660/4016E0: insertion order, duplicate suppression and borrowed objects.
 extern "C" void kinoko_initialize_device_listeners(void) { device_listeners.clear(); }
 extern "C" int32_t kinoko_add_device_listener(KinokoDeviceListener *object) {
+    if (!object) return 0;
     GraphicsLock lock;
-    if(std::find(device_listeners.begin(),device_listeners.end(),object)!=device_listeners.end()) return 0;
-    if(device_listeners.size()==0x3ffffffeu) throw std::length_error("list<T> too long");
-    device_listeners.push_back(object);
+    if (std::find(device_listeners.begin(), device_listeners.end(), object) != device_listeners.end()) return 0;
+    try {
+        device_listeners.push_back(object);
+    } catch (const std::bad_alloc&) {
+        return 0;
+    }
     return 1;
 }
 extern "C" void kinoko_remove_device_listener(KinokoDeviceListener *object) {
@@ -103,9 +112,10 @@ extern "C" void kinoko_notify_device_listeners(KinokoDeviceEvent event) {
 }
 
 extern "C" int32_t __fastcall kinoko_renderer_before_reset(KinokoRenderer *renderer,void*) {
-    // 401DA0 releases acquired references, leaving slot bits intact as original.
-    renderer->backbuffer->Release();
-    return renderer->depth_stencil->Release();
+    if (surfaces_released) return 0;
+    surfaces_released = true;
+    if (renderer->backbuffer) renderer->backbuffer->Release();
+    return renderer->depth_stencil ? renderer->depth_stencil->Release() : 0;
 }
 extern "C" int32_t __fastcall kinoko_renderer_after_reset(KinokoRenderer *renderer,void*) {
     auto *device=renderer->device;
@@ -113,8 +123,9 @@ extern "C" int32_t __fastcall kinoko_renderer_after_reset(KinokoRenderer *render
     kinoko_initialize_texture_cache();
     const KinokoRenderState saved=renderer->state;
     renderer->state={};renderer->present_pending=0;
-    device->GetRenderTarget(0,&renderer->backbuffer);
-    device->GetDepthStencilSurface(&renderer->depth_stencil);
+    if (FAILED(device->GetRenderTarget(0, &renderer->backbuffer))) renderer->backbuffer = nullptr;
+    if (FAILED(device->GetDepthStencilSurface(&renderer->depth_stencil))) renderer->depth_stencil = nullptr;
+    surfaces_released = false;
     const auto state=[&](D3DRENDERSTATETYPE type,DWORD value) { device->SetRenderState(type,value); };
     const DWORD alpha=saved.alpha_flags&255u;
     const DWORD test=(saved.alpha_flags>>8)&255u;

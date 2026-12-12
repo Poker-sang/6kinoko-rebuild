@@ -798,7 +798,7 @@ add_executable(kinoko_device_lifecycle_contract tests/device_lifecycle_contract.
     src/reconstructed/render_state.cpp src/reconstructed/renderer.cpp)
 target_include_directories(kinoko_device_lifecycle_contract PRIVATE include)
 target_link_libraries(kinoko_device_lifecycle_contract PRIVATE user32)
-add_test(NAME device_lifecycle_contract COMMAND kinoko_device_lifecycle_contract)
+add_asset_free_test(device_lifecycle_contract kinoko_device_lifecycle_contract)
 
 add_executable(kinoko_quad_submit_contract tests/quad_submit_contract.cpp
     src/reconstructed/quad_submit.cpp src/reconstructed/render_state.cpp)
