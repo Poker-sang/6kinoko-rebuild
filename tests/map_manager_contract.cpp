@@ -16,6 +16,9 @@ namespace {
 std::vector<int> calls;
 KinokoMapManager *active;
 KinokoActRuntime *expected_player;
+KinokoRenderLayer* previous_layer;
+ManagerRecord replacement{};
+int script_assignments;
 int32_t __fastcall delete_document(KinokoActDocument *source, void *, int32_t flags) {
     CHECK(flags == 1);
     CHECK(!ManagerView(active).get(&ManagerRecord::player));
@@ -29,11 +32,18 @@ void kinoko_trace(const char *) {}
 void kinoko_trace_i32(const char *, int32_t) {}
 void * kinoko_sqplus_object_initialize(void * ) { calls.push_back(0); return (void *)(intptr_t)(0); }
 void * kinoko_sqplus_object_reset(void * ) { calls.push_back(1); return (void *)(intptr_t)(0); }
-void * kinoko_sqplus_object_assign(void * , const void * ) { return (void *)(intptr_t)(0); }
+void* kinoko_sqplus_object_assign(void* target, const void*) { ++script_assignments; return target; }
 void kinoko_act_runtime_dispose(KinokoActRuntime *player) {
     CHECK(player == expected_player);
-    CHECK(kinoko_map_render_count(active) == 0);
+    CHECK(kinoko_map_render_count(active) == (previous_layer ? 1u : 0u));
+    CHECK(kinoko_map_render_at(active, 0) == previous_layer);
     CHECK(kinoko_map_event_count(active) == 0);
+    if (previous_layer) {
+        const ManagerView manager(active);
+        auto* old = manager.get(&ManagerRecord::containers);
+        manager.set(&ManagerRecord::containers, replacement.containers);
+        replacement.containers = old;
+    }
     calls.push_back(2);
     // Original deletes the saved runtime, not this callback's replacement.
     ManagerView(active).set(&ManagerRecord::player, reinterpret_cast<KinokoActRuntime *>(1));
@@ -103,11 +113,37 @@ int main() {
     source.player = static_cast<KinokoActRuntime*>(std::malloc(192));
     auto* transferred = source.player;
     source.width = 901;
-    kinoko_map_append_event(source_receiver, nullptr);
-    CHECK(kinoko_map_manager_assign(active, source_receiver) == active);
+    CHECK(kinoko_map_append_event(source_receiver, nullptr));
+    CHECK(kinoko_map_append_event(source_receiver, nullptr));
+    CHECK(kinoko_map_append_render(source_receiver, nullptr));
+    previous_layer = kinoko_map_append_render(active, nullptr);
+    CHECK(previous_layer);
+    auto* alternate = reinterpret_cast<KinokoMapManager*>(&replacement);
+    kinoko_map_containers_construct(alternate);
+    CHECK(replacement.containers);
+    const auto old_assignments = script_assignments;
+    // Fail each allocation in turn without depending on the STL's node count.
+    for (int step = 0; ; ++step) {
+        allocations_before_failure = step;
+        auto* assigned = kinoko_map_manager_assign(active, source_receiver);
+        const bool failed_allocation = allocations_before_failure == -1;
+        allocations_before_failure = -1;
+        if (assigned) {
+            CHECK(assigned == active && step > 0 && !failed_allocation);
+            break;
+        }
+        CHECK(failed_allocation && calls.size() == count && script_assignments == old_assignments);
+        CHECK(source.player == transferred && bytes.manager.player == expected_player);
+        CHECK(kinoko_map_render_at(active, 0) == previous_layer && !kinoko_map_event_count(active));
+        CHECK(bytes.manager.width == 777 && kinoko_map_event_capacity(active) == capacity);
+    }
     CHECK(!source.player && bytes.manager.player == transferred);
     CHECK(calls.size() == count + 1 && calls.back() == 2);
-    CHECK(bytes.manager.width == 901 && kinoko_map_event_count(active) == 1);
+    CHECK(script_assignments == old_assignments + 1);
+    CHECK(bytes.manager.width == 901 && kinoko_map_event_count(active) == 2);
+    CHECK(kinoko_map_render_count(active) == 1 && kinoko_map_render_at(active, 0) != previous_layer);
+    CHECK(kinoko_map_render_at(alternate, 0) == previous_layer);
+    kinoko_map_containers_destroy(alternate);
     kinoko_map_containers_destroy(source_receiver);
     std::free(transferred); bytes.manager.player = nullptr;
     kinoko_map_containers_destroy(active);

@@ -1,9 +1,7 @@
 #include "kinoko/map_manager_records.hpp"
 #include "kinoko/map_containers.h"
-#include "kinoko/map_layout_records.hpp"
+#include "map_container_copy.hpp"
 #include "kinoko/legacy_memory.hpp"
-#include <list>
-#include <vector>
 #include <new>
 #include <iterator>
 
@@ -16,6 +14,21 @@ struct Containers {
     std::list<RenderLayer> layers;
     std::vector<KinokoActLayout *> events;
 };
+
+ContainerCopy::ContainerCopy(const Containers& source) : events(source.events) {
+    // Rebuild every node with the host's vtable, even for borrowed records.
+    for (const auto& layer : source.layers)
+        layers.push_back({render_layer_vtable, layer.layout});
+}
+
+void ContainerCopy::install(Containers& destination) noexcept {
+    destination.layers.swap(layers);
+    if (events.size() > destination.events.capacity())
+        destination.events.swap(events);
+    else
+        destination.events.assign(events.begin(), events.end());
+}
+
 ManagerView manager_view(KinokoMapManager* manager) { return ManagerView(manager); }
 Containers& state(KinokoMapManager* manager) { return *manager_view(manager).get(&ManagerRecord::containers); }
 }
@@ -34,14 +47,15 @@ extern "C" void kinoko_map_containers_destroy(KinokoMapManager* manager) {
     manager_view(manager).set(&ManagerRecord::containers, static_cast<Containers *>(nullptr));
 }
 extern "C" void kinoko_map_containers_assign(KinokoMapManager* destination, KinokoMapManager* source) {
-    if (destination == source) return;
-    auto& out = state(destination);
-    const auto& in = state(source);
-    // 4700B0 clears/reconstructs nodes; never reuse old node addresses or
-    // copy a forged source vtable. 46F320 retains capacity on shorter copies.
-    out.layers.clear();
-    for (const auto& layer : in.layers) out.layers.push_back({render_layer_vtable, layer.layout});
-    out.events.assign(in.events.begin(), in.events.end());
+    if (!destination || !source || destination == source) return;
+    auto* out = ManagerView(destination).get(&ManagerRecord::containers);
+    const auto* in = ManagerView(source).get(&ManagerRecord::containers);
+    if (!out || !in) return;
+    try {
+        ContainerCopy(*in).install(*out);
+    } catch (const std::bad_alloc&) {
+        // The legacy void entry keeps the original containers on failure.
+    }
 }
 extern "C" KinokoRenderLayer* kinoko_map_append_render(KinokoMapManager* manager, KinokoActLayout* layout) {
     auto* containers = manager ? manager_view(manager).get(&ManagerRecord::containers) : nullptr;
