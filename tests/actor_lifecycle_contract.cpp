@@ -147,6 +147,9 @@ void lifecycle(HSQUIRRELVM vm) {
     Pair instance(vm), weak(vm);
     sq_newclass(vm, SQFalse); require(SQ_SUCCEEDED(sq_createinstance(vm, -1)), "real source instance");
     sq_setinstanceup(vm, -1, pointer(other)); instance.capture(); sq_pop(vm, 1);
+    invoke(vm, 0, instance.get());
+    single_external_owner(vm, instance.get());
+    require(control[2] == 3, "missing receiver leaves native weak ownership alone");
     for (int i = 0; i < 10000; ++i) invoke(vm, actor, instance.get());
     require(load<int32_t>(bytes.data() + 33) == 0x12348765 && load<int32_t>(bytes.data() + 37) == address(control.data()),
         "SetStep retains original native owner/control");
@@ -166,7 +169,7 @@ void lifecycle(HSQUIRRELVM vm) {
     const auto released = userdata_releases;
     require(kinoko_actor_set_step_owned((KinokoActor *)(intptr_t)(actor), (KinokoOwnedObjectWords *)(intptr_t)(address(&argument))) == address(&argument) + 4, "explicit SetStep return address");
     require(userdata_releases == released + 1 && argument.value._type == OT_NULL, "wrong-type owned argument released");
-    require(kinoko_actor_set_step_owned((KinokoActor *)(intptr_t)(0), (KinokoOwnedObjectWords *)(intptr_t)(0)) == 0, "null arguments retain old no-op");
+    require(kinoko_actor_set_step_owned(nullptr, nullptr) == 0, "null arguments retain old no-op");
     set_slot(vm, "stepFixtureValue", instance.get());
     sq_pushroottable(vm); sq_pushstring(vm, "stepFixtureCall", -1); sq_newclosure(vm, script_step, 0);
     require(SQ_SUCCEEDED(sq_newslot(vm, -3, SQFalse)), "publish native callback"); sq_pop(vm, 1);
