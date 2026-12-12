@@ -2218,6 +2218,12 @@ static int test_script_callback_binding(int32_t vm, int32_t *root) {
     int32_t stack_top = kinoko_sq_get_stack_top(((SQVM*)(uintptr_t)(uint32_t)((vm))));
     CHECK(first[1] == 0x08000100 && second[1] == 0x08000100);
     CHECK(first_refs > 0 && second_refs > 0);
+    /* A missing camera still consumes the by-value closure. */
+    kinoko_sqplus_object_copy_construct(argument, first);
+    CHECK(callback_external_refs(vm, first) == first_refs + 1);
+    CHECK(kinoko_camera_set_update_callback(NULL, NULL, (const void *)(uintptr_t)argument[0],
+        argument[1], argument[2]) == 0);
+    CHECK(callback_external_refs(vm, first) == first_refs);
     for (int iteration = 0; iteration < 64; ++iteration) {
         int32_t *source = (iteration / 2) % 2 ? second : first;
         for (int i = 0; i < 3; ++i) {
