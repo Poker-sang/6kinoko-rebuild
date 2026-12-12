@@ -45,14 +45,19 @@ extern "C" KinokoActorManager *kinoko_actor_manager_construct(KinokoActorManager
     try {
         state.set(&ManagerPrefix::methods, kinoko_actor_owner_methods());
         kinoko_actor_owner_list_construct(manager);
+        if (!state.get(&ManagerPrefix::owner_list)) throw std::bad_alloc();
         kinoko::legacy::Allocation<KinokoActorPool> pool(
             static_cast<KinokoActorPool*>(std::calloc(1, KINOKO_ACTOR_POOL_BYTES)));
         if (!pool || !kinoko_actor_pool_construct(pool.get())) throw std::bad_alloc();
         state.set(&ManagerPrefix::pool, pool.release());
         kinoko_animation_lookup_construct(manager);
+        if (!state.get(&ManagerPrefix::animation_lookup).owner) throw std::bad_alloc();
         kinoko_animation_list_construct(animations);
+        if (!state.get(&ManagerPrefix::animations).head) throw std::bad_alloc();
         kinoko_integer_vector_construct(textures);
+        if (!textures->owner) throw std::bad_alloc();
         kinoko_priority_construct(actors);
+        if (!state.get(&ManagerPrefix::actors).head) throw std::bad_alloc();
         for (size_t i = 0; i < layers.size(); ++i) {
             layers[i] = static_cast<RenderLayerRecord*>(std::calloc(1, sizeof(RenderLayerRecord)));
             if (!layers[i]) throw std::bad_alloc();

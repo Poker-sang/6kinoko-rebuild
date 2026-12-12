@@ -1,5 +1,6 @@
 #include "kinoko/actor_priority.h"
 #include "kinoko/actor_records.hpp"
+#include "kinoko/legacy_memory.hpp"
 #include <iterator>
 #include <map>
 #include <memory>
@@ -21,9 +22,10 @@ void* token(Tree& items, Tree::iterator position) {
     return position == items.end() ? static_cast<void*>(&items) : position->second.get();
 }
 Tree* create_tree(void* index) {
-    auto* items = new Tree;
-    IndexView(index).set(&Index::storage, items);
-    publish_count(index, *items);
+    auto* items = kinoko::legacy::try_new<Tree>();
+    const IndexView view(index);
+    view.set(&Index::storage, items);
+    view.set(&Index::count, int32_t{0});
     return items;
 }
 }
@@ -48,6 +50,7 @@ extern "C" void* kinoko_actor_priority_insert_ordered(void* index, KinokoActor* 
     try {
         auto* items = storage(index);
         if (!items) items = create_tree(index);
+        if (!items) return nullptr;
         auto entry = std::make_unique<Entry>();
         entry->actor = actor;
         const auto key = actor ? kinoko::actor::ActorView(actor).get(&kinoko::actor::ActorRecord::priority) : 0;

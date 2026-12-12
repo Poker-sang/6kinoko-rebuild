@@ -56,7 +56,8 @@ void destroy_actor(KinokoActor *actor, unsigned char flags) {
 
 extern "C" KinokoActorPool *kinoko_actor_pool_construct(KinokoActorPool *receiver) {
     if (!receiver) return nullptr;
-    auto state = std::make_unique<Pool>();
+    std::unique_ptr<Pool> state(kinoko::legacy::try_new<Pool>());
+    if (!state) return nullptr;
     const auto view = host(receiver);
     InitializeCriticalSection(reinterpret_cast<CRITICAL_SECTION*>(view.bytes(&PoolHost::lock)));
     view.set(&PoolHost::methods, kinoko_actor_pool_methods());

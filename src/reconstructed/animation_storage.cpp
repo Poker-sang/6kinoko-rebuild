@@ -1,14 +1,16 @@
 #include "kinoko/animation_storage.h"
 #include "kinoko/actor_records.hpp"
-#include "kinoko/integer_map.h"
 #include "kinoko/integer_vector.h"
 #include "kinoko/legacy_memory.hpp"
 #include <list>
 #include <map>
-struct KinokoAnimationLookup { std::map<int32_t, KinokoAnimation*> values; };
-#include <vector>
 #include <memory>
 #include <new>
+#include <stdexcept>
+#include <vector>
+
+struct KinokoAnimationLookup { std::map<int32_t, KinokoAnimation*> values; };
+
 namespace {
 using namespace kinoko::legacy;
 using namespace kinoko::actor;
@@ -67,6 +69,8 @@ extern "C" int32_t kinoko_animation_manager_adopt(KinokoActorManager *manager,in
 }
 extern "C" KinokoAnimation *kinoko_animation_allocate(uint32_t count) try {
     return reinterpret_cast<KinokoAnimation *>(new Animation(count));
+} catch (const std::length_error&) {
+    return nullptr;
 } catch(const std::bad_alloc&) {
     return nullptr;
 }
@@ -74,7 +78,9 @@ extern "C" void kinoko_animation_release(KinokoAnimation *animation) {
     delete reinterpret_cast<Animation *>(animation);
 }
 extern "C" void kinoko_animation_lookup_construct(KinokoActorManager* manager) {
-    ManagerView(manager).view(&ManagerPrefix::animation_lookup).set(&AnimationIndex::owner,new KinokoAnimationLookup);
+    const auto index = ManagerView(manager).view(&ManagerPrefix::animation_lookup);
+    index.set(&AnimationIndex::owner, try_new<KinokoAnimationLookup>());
+    index.set(&AnimationIndex::count, int32_t{0});
 }
 extern "C" void kinoko_animation_lookup_clear(KinokoActorManager* manager) {
     const auto index=ManagerView(manager).view(&ManagerPrefix::animation_lookup);
@@ -100,11 +106,14 @@ extern "C" KinokoAnimation *kinoko_animation_find(KinokoActorManager *manager,in
     return found==owner->values.end()?nullptr:found->second;
 }
 extern "C" int32_t kinoko_animation_add_texture(KinokoActorManager *manager,int32_t handle) {
-    return kinoko_integer_vector_append((KinokoIntegerVector*)(ManagerView(manager).bytes(&ManagerPrefix::textures)), handle);
+    auto* textures = reinterpret_cast<KinokoIntegerVector*>(ManagerView(manager).bytes(&ManagerPrefix::textures));
+    return kinoko_integer_vector_append(textures, handle);
 }
 // Container entry points receive the owner slot directly.
 extern "C" void kinoko_animation_list_construct(void* list) {
-    view(list).set(&ListStorage::owner,new Animations);view(list).set(&ListStorage::count,uint32_t{0});
+    const auto storage = view(list);
+    storage.set(&ListStorage::owner, try_new<Animations>());
+    storage.set(&ListStorage::count, uint32_t{0});
 }
 extern "C" void kinoko_animation_list_destroy(void* list) {
     delete view(list).get(&ListStorage::owner);

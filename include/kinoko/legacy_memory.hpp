@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <cstdlib>
 #include <type_traits>
 
@@ -33,4 +34,14 @@ struct Free {
     void operator()(void* value) const noexcept { std::free(value); }
 };
 template<class T> using Allocation = std::unique_ptr<T, Free>;
+
+// C-linkage constructors publish a null owner on allocation failure. A
+// nothrow new-expression alone cannot handle allocations inside T's constructor.
+template<class T> T* try_new() noexcept {
+    try {
+        return new T;
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
+}
 }

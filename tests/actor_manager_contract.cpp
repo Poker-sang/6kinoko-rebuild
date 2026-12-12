@@ -17,7 +17,7 @@ std::vector<int> steps,motions,renders,retired,phases;
 bool mutate=false, observe_retirement=false, insert_during_clear=false, clear_during_tick=false;
 std::vector<int> retirement_counts;
 bool initialize_ok=true;
-bool fail_pool = false;
+bool fail_owners = false, fail_pool = false;
 int layer_count = 0, rollbacks = 0;
 uint32_t next_handle=1;
 KinokoActor *actor_at(size_t i) { return reinterpret_cast<KinokoActor *>(&actors[i]); }
@@ -51,7 +51,9 @@ const void *kinoko_actor_render_layer_methods(void) {
     return nullptr;
 }
 KinokoActorPool *kinoko_actor_pool_construct(KinokoActorPool *p) { return fail_pool ? nullptr : p; }
-void kinoko_actor_owner_list_construct(KinokoActorManager *owner) { manager.owner_list = owner; }
+void kinoko_actor_owner_list_construct(KinokoActorManager *owner) {
+    manager.owner_list = fail_owners ? nullptr : owner;
+}
 KinokoActorManager* __fastcall kinoko_method_actor_owner_delete(KinokoActorManager* owner, void*, unsigned char flags) {
     require(!flags && owner == receiver() && manager.owner_list == owner);
     require((manager.pool == nullptr) == fail_pool);
@@ -87,6 +89,9 @@ int32_t kinoko_actor_render_host(KinokoActor *actor,KinokoCamera *) {
 }
 }
 int main() {
+    fail_owners = true;
+    CHECK(!kinoko_actor_manager_construct(receiver()) && !manager.pool && !rollbacks && !layer_count);
+    fail_owners = false;
     fail_pool = true;
     CHECK(!kinoko_actor_manager_construct(receiver()) && rollbacks == 1 && !layer_count);
     fail_pool = false;

@@ -36,7 +36,7 @@ void frame(int16_t duration,bool first) {
     zero(24);zero(6);
 }
 }
-// Fail each allocation after the final frame header, when the take is published.
+// Inject allocation failures in the container constructors and take publication.
 void* operator new(std::size_t size) {
     if (allocations_before_failure==0) { allocations_before_failure=-1; throw std::bad_alloc(); }
     if (allocations_before_failure>0) --allocations_before_failure;
@@ -69,9 +69,19 @@ void kinoko_trace_squirrel_name(const char *,int32_t) {}
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"PAT line %d: %s\n",__LINE__,#x);return 1; } } while(0)
 int main() {
     ManagerPrefix manager{};auto *receiver=reinterpret_cast<KinokoActorManager *>(&manager);
+    allocations_before_failure = 0;
+    kinoko_animation_lookup_construct(receiver);
+    CHECK(!manager.animation_lookup.owner);
+    allocations_before_failure = 0;
     kinoko_animation_list_construct(&manager.animations);
-    kinoko_integer_vector_construct((KinokoIntegerVector*)(&manager.textures));
-    kinoko_integer_vector_append((KinokoIntegerVector*)(&manager.textures), 1);
+    CHECK(!manager.animations.head);
+    allocations_before_failure = 0;
+    kinoko_integer_vector_construct(&manager.textures);
+    CHECK(!manager.textures.owner);
+    CHECK(!kinoko_animation_allocate(UINT32_MAX));
+    kinoko_animation_list_construct(&manager.animations);
+    kinoko_integer_vector_construct(&manager.textures);
+    CHECK(manager.animations.head && manager.textures.owner && kinoko_integer_vector_append(&manager.textures, 1));
     kinoko_texture_slots[1].width=64;kinoko_texture_slots[1].height=64;
     kinoko_texture_slots[2].width=256;kinoko_texture_slots[2].height=128;
     put(uint8_t{5});put(uint16_t{1});
