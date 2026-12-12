@@ -5996,12 +5996,24 @@ int main(int argc, char **argv) {
     CHECK(test_act_virtual_clone() == 0);
     CHECK(test_map_lazy_binding(vm, root) == 0);
     {
-        int32_t before = kinoko_sq_get_stack_top(((SQVM*)(uintptr_t)(uint32_t)((vm))));
-        CHECK(kinoko_register_cact_layer_class((struct SQVM*)(uintptr_t)(0)) == (int32_t)E_INVALIDARG);
-        CHECK(kinoko_register_cact_layer_class((struct SQVM*)(uintptr_t)(vm)) == 0);
-        CHECK(kinoko_register_cact_layer_class((struct SQVM*)(uintptr_t)(vm)) == 0);
-        CHECK(kinoko_register_c2dlayout_class((struct SQVM*)(uintptr_t)(0)) == (int32_t)E_INVALIDARG);
-        CHECK(kinoko_register_c2dlayout_class((struct SQVM*)(uintptr_t)(vm)) == 0);
+        SQVM *machine = kinoko_vm(vm);
+        const int32_t before = sq_gettop(machine);
+        CHECK(kinoko_register_cact_layer_class(NULL) == (int32_t)E_INVALIDARG);
+        CHECK(kinoko_register_cact_layer_class(machine) == 0);
+        CHECK(kinoko_register_cact_layer_class(machine) == 0);
+        CHECK(kinoko_register_c2dlayout_class(NULL) == (int32_t)E_INVALIDARG);
+        CHECK(kinoko_register_c2dlayout_class(machine) == 0);
+        CHECK(kinoko_publish_acting_player_class(machine, root));
+        const int32_t player_class = kinoko_acting_player_class_pair[1];
+        const int32_t layout_class = kinoko_layout_class_pair[1];
+        /* sq_newslot accepts this receiver without taking a reference. */
+        int32_t invalid_root[5] = {root[0], vm, OT_INTEGER, 42, 0};
+        CHECK(!kinoko_publish_acting_player_class(machine, invalid_root));
+        CHECK(!kinoko_publish_c2dlayout_class(machine, invalid_root));
+        CHECK(!kinoko_publish_cact_layer_class(machine, invalid_root));
+        CHECK(player_class && kinoko_acting_player_class_pair[1] == player_class);
+        CHECK(layout_class && kinoko_layout_class_pair[1] == layout_class);
+        CHECK(sq_gettop(machine) == before);
         /* Drop the script root and collect before replacing the native cached
            class: source Sqrat references must keep the old class/tables alive. */
         sq_pushroottable(kinoko_vm(vm));
@@ -6009,9 +6021,9 @@ int main(int argc, char **argv) {
         CHECK(SQ_SUCCEEDED(sq_deleteslot(kinoko_vm(vm), -2, SQFalse)));
         sq_pop(kinoko_vm(vm), 1);
         sq_collectgarbage(kinoko_vm(vm));
-        CHECK(kinoko_register_c2dlayout_class((struct SQVM*)(uintptr_t)(vm)) == 0);
-        CHECK(kinoko_register_c2dlayout_class((struct SQVM*)(uintptr_t)(vm)) == 0);
-        CHECK(kinoko_sq_get_stack_top(((SQVM*)(uintptr_t)(uint32_t)((vm)))) == before);
+        CHECK(kinoko_register_c2dlayout_class(machine) == 0);
+        CHECK(kinoko_register_c2dlayout_class(machine) == 0);
+        CHECK(sq_gettop(machine) == before);
         sq_pushroottable(kinoko_vm(vm));
         sq_pushstring(kinoko_vm(vm), "C2DLayout", -1);
         CHECK(SQ_SUCCEEDED(sq_get(kinoko_vm(vm), -2)));
