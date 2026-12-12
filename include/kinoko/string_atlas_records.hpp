@@ -2,6 +2,9 @@
 #include <cstdint>
 #include "kinoko/string_font_renderer_records.hpp"
 #include <cstddef>
+#include <memory>
+
+struct KinokoStringLayout;
 
 namespace kinoko::text {
 struct AtlasLifecycle {
@@ -16,4 +19,6 @@ static_assert(offsetof(AtlasLifecycle, last_glyph_id) == 20);
 static_assert(offsetof(AtlasLifecycle, width) == 12);
 static_assert(offsetof(AtlasLifecycle, texture) == 428);
 static_assert(offsetof(AtlasLifecycle, references) == 432);
+// A replica can outlive the layout that created the page.
+std::shared_ptr<void> share_atlas(KinokoStringLayout* layout, uint32_t index);
 }

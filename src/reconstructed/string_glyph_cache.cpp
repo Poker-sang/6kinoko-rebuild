@@ -18,21 +18,6 @@
 namespace {
 using kinoko::legacy::StringView;
 
-// 445230 / 423F00: the original assignment copies pixel pointers, not pixel
-// buffers. Keep that ownership contract; atlas compaction is not a deep clone.
-void assign_renderer(void* out, const void* in) {
-    if (out == in) return;
-    using Renderer = kinoko::text::FontRendererRecord;
-    const kinoko::native::RecordView<Renderer> target(out), source(const_cast<void*>(in));
-    std::memcpy(out, in, offsetof(Renderer, pixel_owner));
-    kinoko_string_font_copy_pixels(out, const_cast<void*>(in));
-    target.set(&Renderer::color, source.get(&Renderer::color));
-    std::memcpy(target.bytes(&Renderer::state364), source.bytes(&Renderer::state364), 2);
-    StringView(target.bytes(&Renderer::label)).assign(StringView(source.bytes(&Renderer::label)), 0, UINT32_MAX);
-    // Assignment skips the first four bytes of this opaque tail (445230).
-    std::memcpy(target.bytes(&Renderer::state392) + 4, source.bytes(&Renderer::state392) + 4, 8);
-}
-
 // 40ED40 receives its renderer in ESI. The old C signature lost it entirely.
 void destroy_renderer(void* renderer) {
     kinoko_string_font_destroy_pixels(renderer);
@@ -57,19 +42,24 @@ struct Atlas {
         view().set(&Record::references, int32_t{0});
         view().set(&Record::texture, int32_t{0});
     }
-    Atlas(const Atlas& other) : Atlas() { *this = other; }
-    Atlas& operator=(const Atlas& other) {
-        if (this == &other) return *this;
-        std::copy_n(other.bytes, offsetof(Record, renderer), bytes);
-        assign_renderer(view().bytes(&Record::renderer), other.bytes + offsetof(Record, renderer));
-        std::copy_n(other.bytes + offsetof(Record, texture), sizeof(Record) - offsetof(Record, texture),
-                    view().bytes(&Record::texture));
-        return *this;
+    Atlas(const Atlas&) = delete;
+    Atlas& operator=(const Atlas&) = delete;
+    void release_texture() {
+        const auto texture = view().get(&Record::texture);
+        if (!texture) return;
+        view().set(&Record::texture, int32_t{0});
+        kinoko_texture_release(texture);
     }
-    ~Atlas() { destroy_renderer(view().bytes(&Record::renderer)); }
+    ~Atlas() {
+        // The original layout may have gone away before its last replica.
+        release_texture();
+        destroy_renderer(view().bytes(&Record::renderer));
+    }
 };
 static_assert(sizeof(Atlas)==436);
-using Atlases=std::vector<Atlas>;
+// Growth and compaction move only owners. Glyphs keep the original address,
+// and the renderer's bitmap and pixel list are never shallow-copied.
+using Atlases = std::vector<std::shared_ptr<Atlas>>;
 using LayoutRecord=kinoko::act::StringLayoutRecord;
 Atlases* atlases(KinokoStringLayout* layout) {
     const kinoko::native::RecordView<LayoutRecord> record(layout);
@@ -92,6 +82,11 @@ void destroy_storage(KinokoStringLayout* layout) {
 
 }
 
+std::shared_ptr<void> kinoko::text::share_atlas(KinokoStringLayout* layout, uint32_t index) {
+    const auto& page = atlases(layout)->at(index);
+    return {page, page->bytes};
+}
+
 // 441250: VC8 deque<256-byte glyph sprite> has one sprite per block. Its
 // proxy/map/map-size/first/size fields start at CStringLayout+176.
 extern "C" int32_t kinoko_string_prune_atlases(KinokoStringLayout* receiver) {
@@ -104,11 +99,11 @@ extern "C" int32_t kinoko_string_prune_atlases(KinokoStringLayout* receiver) {
     }
     auto& pages=*atlases(layout);
     for(size_t i=0;i<pages.size();) {
-        auto* atlas=pages[i].bytes;
+        auto* atlas=pages[i]->bytes;
         const kinoko::native::RecordView<kinoko::text::AtlasLifecycle> lifetime(atlas);
         if(lifetime.get(&kinoko::text::AtlasLifecycle::last_glyph_id)>=minimum ||
            lifetime.get(&kinoko::text::AtlasLifecycle::references)>0) { ++i;continue; }
-        kinoko_texture_release(lifetime.get(&kinoko::text::AtlasLifecycle::texture));
+        pages[i]->release_texture();
         pages.erase(pages.begin()+i);
         i=0;
     }
@@ -239,12 +234,11 @@ extern "C" KinokoStringLayout* __fastcall kinoko_method_delete_string_layout(Kin
     return object;
 }
 
-// Glyph pointers remain borrowed, including across original atlas relocation.
 extern "C" void* kinoko_string_append_atlas(KinokoStringLayout* layout) {
     auto& pages = *atlases(layout);
     if (pages.size() == pages.max_size()) return nullptr;
     try {
-        return pages.emplace_back().bytes;
+        return pages.emplace_back(std::make_shared<Atlas>())->bytes;
     } catch (const std::bad_alloc&) {
         return nullptr;
     }
@@ -252,12 +246,12 @@ extern "C" void* kinoko_string_append_atlas(KinokoStringLayout* layout) {
 extern "C" void kinoko_string_discard_empty_atlas(KinokoStringLayout* layout) {
     auto& pages = *atlases(layout);
     if (pages.empty()) return;
-    const auto last = pages.back().view();
+    const auto last = pages.back()->view();
     if (!last.get(&Atlas::Record::texture) && !last.get(&Atlas::Record::references))
         pages.pop_back();
 }
 extern "C" uint32_t kinoko_string_atlas_size(KinokoStringLayout* layout) { return static_cast<uint32_t>(atlases(layout)->size()); }
-extern "C" void* kinoko_string_atlas_at(KinokoStringLayout* layout,uint32_t index) { return atlases(layout)->at(index).bytes; }
+extern "C" void* kinoko_string_atlas_at(KinokoStringLayout* layout,uint32_t index) { return atlases(layout)->at(index)->bytes; }
 
 extern "C" KinokoStringLayout* __fastcall kinoko_method_clone_string_layout(KinokoStringLayout* source,void*) {
     if (!source) return nullptr;

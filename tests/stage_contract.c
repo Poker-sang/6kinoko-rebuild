@@ -4596,6 +4596,8 @@ static int test_string_glyph_cache(void) {
     CHECK(kinoko_string_append_atlas(source));
     kinoko_string_discard_empty_atlas(source);
     CHECK(!kinoko_string_atlas_size(source));
+    /* An unused page before the live one will be removed by pruning. */
+    CHECK(kinoko_string_append_atlas(source));
     int32_t* atlas = kinoko_string_append_atlas(source);
     unsigned char* bitmap = malloc(32);
     CHECK(atlas && bitmap);
@@ -4603,7 +4605,7 @@ static int test_string_glyph_cache(void) {
     atlas[(24+344)/4] = PTR(bitmap);
     atlas[5]=4;atlas[108]=2;
     kinoko_string_discard_empty_atlas(source);
-    CHECK(kinoko_string_atlas_size(source) == 1);
+    CHECK(kinoko_string_atlas_size(source) == 2);
     layout[6]=layout[13]=15;
     kinoko_string_assign_cstr(layout+1,"AB");
     kinoko_string_assign_cstr(layout+8,"CD");
@@ -4611,10 +4613,20 @@ static int test_string_glyph_cache(void) {
     const int32_t storage=layout[44];
     for(int i=0;i<2;++i) {
         int32_t* glyph = kinoko_string_append_glyph(source);
+        CHECK(glyph);
         glyph[2]=4;glyph[63]=PTR(atlas);
     }
     KinokoStringLayout* clone = kinoko_method_clone_string_layout(source, NULL);
     CHECK(clone && !kinoko_string_atlas_size(clone) && !kinoko_string_queue_size(clone));
+    CHECK(kinoko_string_replicate(clone, source) && atlas[108] == 4);
+    for (int i = 0; i < 8; ++i) CHECK(kinoko_string_append_atlas(source));
+    kinoko_string_discard_empty_atlas(source);
+    CHECK(kinoko_string_atlas_at(source, 1) == atlas);
+    CHECK(kinoko_string_prune_atlases(source) && kinoko_string_atlas_size(source) == 1);
+    CHECK(kinoko_string_atlas_at(source, 0) == atlas);
+    CHECK(((int32_t*)kinoko_string_queue_at(source, 0))[63] == PTR(atlas));
+    CHECK(((int32_t*)kinoko_string_queue_at(clone, 1))[63] == PTR(atlas));
+    CHECK(kinoko_string_pop(clone, 1, 1) && atlas[108] == 3);
     kinoko_method_delete_string_layout(clone, NULL, 1);
     CHECK(kinoko_string_queue_size(source) == 2 && atlas[108] == 2);
     CHECK(atlas[(24+344)/4] == PTR(bitmap) && bitmap[0] == 0x5a && bitmap[31] == 0x5a);
@@ -4624,7 +4636,34 @@ static int test_string_glyph_cache(void) {
     CHECK(layout[44]==storage && kinoko_string_queue_size(source)==0);
     CHECK(layout[5]==0 && layout[12]==4 && memcmp(kinoko_string_data((const void*)(intptr_t)(PTR(layout)+32)),"ABCD",5)==0);
     CHECK(((unsigned char*)layout)[228]==1 && layout[51]==0 && layout[52]==0 && layout[53]==0 && layout[54]==19);
+
+    /* A replica of a replica can be the last user of the original page. */
+    IDirect3DBaseTexture9Vtbl methods = {0};
+    methods.Release = count_texture_release;
+    int32_t texture[2] = {PTR(&methods), 0};
+    IDirect3DDevice9* old_device = kinoko_graphics.device;
+    kinoko_graphics.device = NULL;
+    atlas = kinoko_string_append_atlas(source);
+    int32_t* glyph = kinoko_string_append_glyph(source);
+    CHECK(atlas && glyph);
+    atlas[107] = kinoko_texture_register((IDirect3DBaseTexture9*)texture, 512, 512);
+    CHECK(atlas[107]);
+    atlas[5] = glyph[2] = 5;
+    atlas[108] = 1;
+    glyph[63] = PTR(atlas);
+    clone = kinoko_method_clone_string_layout(source, NULL);
+    CHECK(clone && kinoko_string_replicate(clone, source) && atlas[108] == 2);
     kinoko_clear_string_layout(source);
+    CHECK(!texture[1] && atlas[108] == 1);
+    KinokoStringLayout* replica = kinoko_method_clone_string_layout(clone, NULL);
+    CHECK(replica && kinoko_string_clear(replica));
+    CHECK(kinoko_string_replicate(replica, clone) && atlas[108] == 2);
+    kinoko_method_delete_string_layout(clone, NULL, 1);
+    CHECK(!texture[1] && atlas[108] == 1);
+    CHECK(kinoko_string_pop(replica, 1, 0) && texture[1] == 1);
+    kinoko_method_delete_string_layout(replica, NULL, 1);
+    kinoko_graphics.device = old_device;
+    CHECK(texture[1] == 1);
     puts("PASS: native glyph deque protects live atlas; rebuild releases references/storage and preserves text order");
     return 0;
 }
