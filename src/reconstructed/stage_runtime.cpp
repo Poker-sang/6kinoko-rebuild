@@ -11,6 +11,7 @@
 #include "kinoko/act_host.h"
 #include "kinoko/diagnostics.h"
 #include "kinoko/legacy_memory.hpp"
+#include <memory>
 
 extern "C" {
 extern struct SQVM *kinoko_primary_vm;
@@ -32,10 +33,7 @@ KinokoActRuntime *stage_runtime(const KinokoStageNode *node) {
     return owner ? OwnerView(owner).get(&OwnerRecord::runtime) : nullptr;
 }
 
-const char *document_name(KinokoActDocument *document) {
-    return kinoko_act_document_name(document);
-}
-}
+} // namespace
 
 // 466050: increment the clock before executing each stage's frame update.
 extern "C" int32_t kinoko_stages_update() {
@@ -66,10 +64,10 @@ extern "C" int32_t kinoko_stages_update() {
                 kinoko_trace_i32("466050:suspend", load<int32_t>(runtime.bytes(&RuntimeRecord::hidden)));
                 kinoko_trace_i32("466050:time", runtime.get(&RuntimeRecord::wake_time));
                 kinoko_trace_i32("466050:act", address(act));
-                if (act) kinoko_trace_squirrel_name("466050:act-name", address(document_name(act)));
+                if (act) kinoko_trace_squirrel_name("466050:act-name", address(kinoko_act_document_name(act)));
             }
             kinoko_act_increment_frame(resource, nullptr);
-            result = kinoko_act_update_frame((KinokoActRuntime*)(uintptr_t)(address(resource)));
+            result = kinoko_act_update_frame(resource);
             if (trace_index <= 8) kinoko_trace_i32("466050:update-result", result);
         }
         // Advance after the callback, as in the original traversal.
@@ -90,7 +88,7 @@ extern "C" int32_t kinoko_stages_prepare_draw() {
     int32_t result = stage_list_identity();
     for (auto node = kinoko_stage_list_first(); node != kinoko_stage_list_end(); node = kinoko_stage_list_next(node)) {
         const auto resource = stage_runtime(node);
-        result = resource ? kinoko_act_prepare_draw((KinokoActRuntime*)(uintptr_t)(address(resource))) : 0;
+        result = resource ? kinoko_act_prepare_draw(resource) : 0;
     }
     return result;
 }
@@ -116,9 +114,9 @@ extern "C" int32_t kinoko_stages_draw() {
             kinoko_trace_i32("4660c0:active", load<int32_t>(runtime.bytes(&RuntimeRecord::stage_active)));
             kinoko_trace_i32("4660c0:suspend", load<int32_t>(runtime.bytes(&RuntimeRecord::hidden)));
             kinoko_trace_i32("4660c0:act", address(act));
-            if (act) kinoko_trace_squirrel_name("4660c0:act-name", address(document_name(act)));
+            if (act) kinoko_trace_squirrel_name("4660c0:act-name", address(kinoko_act_document_name(act)));
         }
-        result = kinoko_act_draw((KinokoActRuntime*)(uintptr_t)(address(resource)), 0.0f, 0.0f);
+        result = kinoko_act_draw(resource, 0.0f, 0.0f);
     }
     return result;
 }
@@ -130,38 +128,37 @@ extern "C" KinokoStageOwner *kinoko_stage_load(const char *file_name) {
         kinoko_trace("466100:entry");
         kinoko_trace_squirrel_name("466100:file", address(file_name));
     }
-    // 466100 owns only constructor storage during unwind, not the whole
-    // partially loaded stage. In particular it does not reject Load returning 0.
-    auto *allocation = static_cast<KinokoStageOwner *>(std::malloc(sizeof(OwnerRecord)));
+    std::unique_ptr<KinokoStageOwner, decltype(&kinoko_stage_owner_destroy)> allocation(
+        static_cast<KinokoStageOwner*>(std::malloc(sizeof(OwnerRecord))), kinoko_stage_owner_destroy);
     if (!allocation) return nullptr;
-    const OwnerView owner(allocation);
+    const OwnerView owner(allocation.get());
     owner.clear();
     auto *act = kinoko_act_document_create();
+    if (!act) return nullptr;
     owner.set(&OwnerRecord::document, act);
+    // 466100 continues after either load reports zero.
     kinoko_act_document_load(act, file_name);
     kinoko_act_document_load_resources(act, ""); // 46618A, result ignored
 
-    KinokoActRuntime *resource = nullptr;
     auto *holder = static_cast<KinokoActSourceHolder *>(std::malloc(sizeof(SourceHolderRecord)));
-    if (holder) {
-        kinoko_act_source_initialize(holder, act);
-        owner.set(&OwnerRecord::holder, holder);
-        resource = kinoko_act_source_create_runtime(holder);
-        owner.set(&OwnerRecord::runtime, resource);
-    }
+    if (!holder) return nullptr;
+    kinoko_act_source_initialize(holder, act);
+    owner.set(&OwnerRecord::holder, holder);
+    auto* resource = kinoko_act_source_create_runtime(holder);
+    if (!resource) return nullptr;
+    owner.set(&OwnerRecord::runtime, resource);
     kinoko_trace_i32("466100:act", address(act));
     kinoko_trace_i32("466100:holder", address(holder));
     kinoko_trace_i32("466100:resource", address(resource));
 
-    if (resource && kinoko_primary_vm) {
-        // 466208 has a known callee and receiver. Call the existing explicit
-        // host implementation directly, instead of casting a function to void*.
-        const auto result = kinoko_root_table_construct_this((KinokoActRuntime*)(uintptr_t)(address(resource)), (struct SQVM*)(kinoko_primary_vm), (void*)(uintptr_t)(0));
+    if (kinoko_primary_vm) {
+        const auto result = kinoko_root_table_construct_this(resource, kinoko_primary_vm, nullptr);
         kinoko_trace_i32("466100:450e30-result", result);
     }
     if (kinoko_stage_list_end()) {
-        const auto node = kinoko_stage_list_append(allocation);
+        const auto node = kinoko_stage_list_append(allocation.get());
         if (trace_index <= 8) kinoko_trace_i32("466100:list-node", address(node));
+        if (!node) return nullptr;
     }
-    return allocation;
+    return allocation.release(); // The list owns it when present, otherwise the caller does.
 }

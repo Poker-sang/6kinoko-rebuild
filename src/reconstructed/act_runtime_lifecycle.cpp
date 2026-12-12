@@ -11,6 +11,7 @@
 #include <new>
 #include <map>
 #include <memory>
+#include <utility>
 
 namespace kinoko::act {
 struct FindEntry {
@@ -42,58 +43,67 @@ FindMap *finds(KinokoActRuntime *storage) {
 
 // Original 452150..4522C0. IDs count successful starts, independently of the
 // number of live handles. FindNext writes the same per-search WIN32 data.
-extern "C" int32_t kinoko_act_find_first(KinokoActRuntime *storage, const char* pattern) {
-    auto* entries=finds(storage);
+extern "C" int32_t kinoko_act_find_first(KinokoActRuntime* storage, const char* pattern) {
+    auto* entries = finds(storage);
     if (!entries || !pattern) return 0;
     try {
-        auto entry=std::make_unique<FindEntry>();
-        entry->handle=FindFirstFileA(pattern,&entry->data);
-        if (entry->handle==INVALID_HANDLE_VALUE) return 0;
-        const auto view=runtime(storage);
-        const auto id=view.get(&RuntimeRecord::next_find_id)+uint32_t{1};
-        view.set(&RuntimeRecord::next_find_id,id);
-        // Original map assignment replaces an entry if the 32-bit ID wraps.
-        (*entries)[static_cast<int32_t>(id)]=std::move(entry);
-        view.set(&RuntimeRecord::find_count,static_cast<uint32_t>(entries->size()));
+        auto entry = std::make_unique<FindEntry>();
+        entry->handle = FindFirstFileA(pattern, &entry->data);
+        if (entry->handle == INVALID_HANDLE_VALUE) return 0;
+        const auto view = runtime(storage);
+        const auto id = view.get(&RuntimeRecord::next_find_id) + uint32_t{1};
+        // Preserve replacement on ID wrap. Only a registered search consumes an ID.
+        entries->insert_or_assign(static_cast<int32_t>(id), std::move(entry));
+        view.set(&RuntimeRecord::next_find_id, id);
+        view.set(&RuntimeRecord::find_count, static_cast<uint32_t>(entries->size()));
         return static_cast<int32_t>(id);
-    } catch (...) { return 0; }
+    } catch (const std::bad_alloc&) {
+        return 0;
+    }
 }
-extern "C" int32_t kinoko_act_find_next(KinokoActRuntime *storage, int32_t id) {
-    auto* entries=finds(storage);
+
+extern "C" int32_t kinoko_act_find_next(KinokoActRuntime* storage, int32_t id) {
+    auto* entries = finds(storage);
     if (!entries) return 0;
-    const auto found=entries->find(id);
-    return found!=entries->end() && FindNextFileA(found->second->handle,&found->second->data);
+    const auto found = entries->find(id);
+    return found != entries->end() && FindNextFileA(found->second->handle, &found->second->data);
 }
-extern "C" int32_t kinoko_act_find_close(KinokoActRuntime *storage, int32_t id) {
-    auto* entries=finds(storage);
+
+extern "C" int32_t kinoko_act_find_close(KinokoActRuntime* storage, int32_t id) {
+    auto* entries = finds(storage);
     if (!entries) return 0;
-    const auto found=entries->find(id);
-    if (found==entries->end()) return 0;
-    const auto handle=found->second->handle;
-    found->second->handle=INVALID_HANDLE_VALUE;
+    const auto found = entries->find(id);
+    if (found == entries->end()) return 0;
+    const auto handle = std::exchange(found->second->handle, INVALID_HANDLE_VALUE);
     entries->erase(found); // Original erases even if the OS close fails.
-    runtime(storage).set(&RuntimeRecord::find_count,static_cast<uint32_t>(entries->size()));
-    return FindClose(handle)!=0;
+    runtime(storage).set(&RuntimeRecord::find_count, static_cast<uint32_t>(entries->size()));
+    return FindClose(handle) != 0;
 }
-extern "C" const char* kinoko_act_find_name(KinokoActRuntime *storage, int32_t id) {
-    auto* entries=finds(storage);
+
+extern "C" const char* kinoko_act_find_name(KinokoActRuntime* storage, int32_t id) {
+    auto* entries = finds(storage);
     if (!entries) return nullptr;
-    const auto found=entries->find(id);
-    return found==entries->end() ? nullptr : found->second->data.cFileName;
+    const auto found = entries->find(id);
+    return found == entries->end() ? nullptr : found->second->data.cFileName;
 }
 
 // Original 44FDE0 writes selected members, not all 192 bytes. Keep unknown
-// bytes untouched and let the C++ compiler implement bad_alloc unwinding.
+// bytes untouched. The constructor's caller owns its storage on failure.
 extern "C" KinokoActRuntime *kinoko_act_runtime_initialize(
     KinokoActRuntime *storage, KinokoActSourceHolder *source_holder) {
+    if (!storage) return nullptr;
+    std::unique_ptr<FindState> state(kinoko::legacy::try_new<FindState>());
+    if (!state) return nullptr;
     const RecordView<RuntimeRecord> view(storage);
+    auto* lock = reinterpret_cast<CRITICAL_SECTION*>(view.bytes(&RuntimeRecord::lock));
+    if (!InitializeCriticalSectionAndSpinCount(lock, 0)) return nullptr;
     view.set(&RuntimeRecord::source_holder, source_holder);
     view.set(&RuntimeRecord::active_document, static_cast<KinokoActDocument *>(nullptr));
     view.set(&RuntimeRecord::active_holder, static_cast<KinokoActSourceHolder *>(nullptr));
     view.view(&RuntimeRecord::draw_commands).clear();
     view.view(&RuntimeRecord::draw_sprites).clear();
     view.set(&RuntimeRecord::find_count, uint32_t{0});
-    view.set(&RuntimeRecord::find_state, new FindState);
+    view.set(&RuntimeRecord::find_state, state.release());
     const auto name = view.view(&RuntimeRecord::name);
     name.set(&kinoko::legacy::StringRecord::capacity, uint32_t{15});
     name.set(&kinoko::legacy::StringRecord::length, uint32_t{0});
@@ -107,7 +117,6 @@ extern "C" KinokoActRuntime *kinoko_act_runtime_initialize(
     view.set(&RuntimeRecord::wake_time, uint32_t{0});
     view.set(&RuntimeRecord::hidden, uint8_t{0});
     view.set(&RuntimeRecord::stage_properties, StagePropertyAliases{});
-    InitializeCriticalSection(reinterpret_cast<CRITICAL_SECTION*>(view.bytes(&RuntimeRecord::lock)));
     return storage;
 }
 

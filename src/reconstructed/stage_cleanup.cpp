@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <list>
+#include <new>
 
 extern "C" {
 extern void* kinoko_stage_list_slot;
@@ -127,11 +128,17 @@ extern "C" KinokoStageOwner *kinoko_stage_list_value(const KinokoStageNode *node
     return node->owner;
 }
 extern "C" KinokoStageNode *kinoko_stage_list_append(KinokoStageOwner *owner) {
-    stages()->emplace_back();
-    auto position = std::prev(stages()->end());
+    auto* list = stages();
+    if (!list || list->size() == list->max_size()) return nullptr;
+    try {
+        list->emplace_back();
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
+    auto position = std::prev(list->end());
     position->owner = owner;
     position->position = position;
-    kinoko_stage_count = static_cast<int32_t>(stages()->size());
+    kinoko_stage_count = static_cast<int32_t>(list->size());
     return &*position;
 }
 

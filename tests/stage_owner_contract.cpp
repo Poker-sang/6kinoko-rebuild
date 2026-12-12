@@ -26,6 +26,7 @@ namespace {
 using kinoko::test::allocations_before_failure;
 struct State {
     bool reject = false, replace_runtime = false;
+    bool fail_document = false, fail_runtime = false;
     int documents = 0, deletes = 0, runtimes = 0, runtime_deletes = 0;
     KinokoStageOwner *owner = nullptr;
     KinokoActRuntime *latest_runtime = nullptr;
@@ -64,6 +65,7 @@ int32_t kinoko_stage_count = 0, kinoko_sound_lookup_count = 0;
 KinokoIntegerMap* kinoko_sound_lookup = nullptr;
 struct SQVM *kinoko_primary_vm = nullptr;
 KinokoActDocument *kinoko_act_document_create() {
+    if (state.fail_document) return nullptr;
     auto *document = static_cast<KinokoActDocument *>(std::calloc(1, sizeof(DocumentRecord)));
     CHECK(document);
     DocumentView(document).set(&DocumentRecord::vtable, static_cast<const void *>(&virtuals));
@@ -76,6 +78,7 @@ int32_t kinoko_act_document_load(KinokoActDocument *, const char *) {
 int32_t kinoko_act_document_load_resources(KinokoActDocument *document, const char *prefix) { CHECK(document && prefix && !*prefix); return 0; }
 const char *kinoko_act_document_name(const KinokoActDocument *) { return "fixture"; }
 KinokoActRuntime *kinoko_act_runtime_initialize(KinokoActRuntime *storage, KinokoActSourceHolder *holder) {
+    if (state.fail_runtime) return nullptr;
     state.holder = holder;
     state.latest_runtime = storage;
     const RuntimeView runtime(state.latest_runtime);
@@ -134,6 +137,20 @@ int main() {
     CHECK(kinoko_register_sound_tree_cleanup() != 0 && !kinoko_sound_lookup);
     kinoko_stage_list_construct();
     CHECK(kinoko_stage_list_end());
+    reset(); state.fail_document = true;
+    CHECK(!kinoko_stage_load("no document"));
+    CHECK(!kinoko_stage_count && !state.documents && !state.runtimes);
+    reset(); state.fail_runtime = true;
+    CHECK(!kinoko_stage_load("no runtime"));
+    CHECK(!kinoko_stage_count && state.deletes == 1 && !state.runtime_deletes);
+    reset();
+    allocations_before_failure = 0;
+    CHECK(!kinoko_stage_load("no list node"));
+    CHECK(allocations_before_failure == -1 && !kinoko_stage_count);
+    CHECK(kinoko_stage_list_first() == kinoko_stage_list_end());
+    CHECK(state.deletes == 1 && state.runtime_deletes == 1);
+    kinoko_clear_global_stages();
+    CHECK(state.deletes == 1 && state.runtime_deletes == 1);
     reset();
     state.owner = kinoko_stage_load("published");
     CHECK(state.owner && kinoko_stage_count == 1 && state.deletes == 0);
