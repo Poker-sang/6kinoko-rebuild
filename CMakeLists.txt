@@ -646,6 +646,7 @@ set_source_files_properties(
     src/squirrel/squirrel_source_runtime.cpp
     tests/actor_initialization_contract.cpp
     src/reconstructed/act_document_io.cpp
+    src/reconstructed/runtime_host.cpp
     src/reconstructed/stage_runtime.cpp
     src/reconstructed/act_source.cpp
     tests/act_document_contract.cpp

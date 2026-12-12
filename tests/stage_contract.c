@@ -4275,6 +4275,18 @@ static int test_act_reentry(const char *directory) {
 
 static int test_script_registrations(int32_t vm, int32_t *root) {
     const int32_t top = sq_gettop(kinoko_vm(vm));
+    {
+        int32_t table[3], existing[3];
+        CHECK(kinoko_sqplus_object_new_table(table));
+        CHECK(kinoko_sqrat_bind_int(kinoko_vm(vm), table + 1, "_vconflict", 73));
+        CHECK(!kinoko_script_bind_root_integer(table, 41, "conflict"));
+        sq_reseterror(kinoko_vm(vm));
+        CHECK(kinoko_sqplus_object_get_value(table, existing, "_vconflict"));
+        CHECK(existing[1] == OT_INTEGER && existing[2] == 73);
+        kinoko_sqplus_object_destroy(existing);
+        kinoko_sqplus_object_destroy(table);
+        CHECK(sq_gettop(kinoko_vm(vm)) == top);
+    }
     const char *globals[] = {"ShowCallStack", "CompileFile", "PostQuitMessage", "ReadCSV",
         "LoadTable", "SaveTable", "SetGlobalUpdateFunction", "SetInitFunctionByID",
         "LoadAnimationData", "CreateActor", "CreateActorFromMap", "ClearActor", "MoveActor",

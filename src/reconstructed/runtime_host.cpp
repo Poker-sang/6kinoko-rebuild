@@ -244,116 +244,114 @@ int32_t kinoko_host_initialize_camera(void) {
     return kinoko_camera_initialize(reinterpret_cast<KinokoCamera*>(&camera_state.record));
 }
 
-void kinoko_camera_class_copy(void* a1, void* a2) {
-
-    kinoko_camera_copy(
-        (KinokoCamera *)(intptr_t)a1, (KinokoCamera *)(intptr_t)a2);
+void kinoko_camera_class_copy(void* destination, void* source) {
+    kinoko_camera_copy(static_cast<KinokoCamera*>(destination), static_cast<KinokoCamera*>(source));
 }
 
 int32_t kinoko_host_clear_sound(void) {
     return kinoko_clear_global_sound();
 }
 
-static int32_t kinoko_install_root_integer_delegate(void *object) {
-    kinoko::script::ObjectStorage temporary_object;
-    kinoko::script::ObjectStorage binding_object;
-    int32_t setdelegate_result;
+namespace {
+struct RootBindingObject {
+    kinoko::script::ObjectStorage storage{};
+    RootBindingObject() { kinoko_sqplus_object_initialize(&storage); }
+    ~RootBindingObject() { kinoko_sqplus_object_destroy(&storage); }
+    RootBindingObject(const RootBindingObject&) = delete;
+    RootBindingObject& operator=(const RootBindingObject&) = delete;
+};
 
-    kinoko_trace_i32("470d00:enter-g582", (*kinoko_native_binding_type(0)));
-    kinoko_sqplus_object_get_delegate(object, &binding_object);
-    kinoko_trace_i32("470d00:after-4aa210-g582", (*kinoko_native_binding_type(0)));
-    kinoko_trace_i32("470d00:delegate-type", static_cast<int32_t>(binding_object.value._type));
-    kinoko_trace_i32("470d00:delegate-data", kinoko::script::data_bits(binding_object.value));
-    if (kinoko_sqplus_object_exists(&binding_object, "_set") == 0) {
-        kinoko_trace_i32("470d00:after-4aa1a0-g582", (*kinoko_native_binding_type(0)));
-        kinoko_sqplus_object_new_table(&temporary_object);
-        kinoko_trace_i32("470d00:after-4a91c0-g582", (*kinoko_native_binding_type(0)));
-        kinoko_sqplus_object_assign(&binding_object, &temporary_object);
-        kinoko_trace_i32("470d00:after-4a95c0-g582", (*kinoko_native_binding_type(0)));
-        kinoko_sqplus_object_destroy(&temporary_object);
-        kinoko_trace_i32("470d00:after-first-dtor-g582", (*kinoko_native_binding_type(0)));
-        kinoko_sqplus_bind_object_function(&temporary_object, &binding_object, reinterpret_cast<void*>(&kinoko_sqplus_table_set), "_set", "sn|b|s");
-        kinoko_trace_i32("470d00:after-set-binding-g582", (*kinoko_native_binding_type(0)));
-        kinoko_sqplus_object_destroy(&temporary_object);
-        kinoko_trace_i32("470d00:after-second-dtor-g582", (*kinoko_native_binding_type(0)));
-        kinoko_sqplus_bind_object_function(&temporary_object, &binding_object, reinterpret_cast<void*>(&kinoko_sqplus_table_get), "_get", "s");
-        kinoko_trace_i32("470d00:after-get-binding-g582", (*kinoko_native_binding_type(0)));
-        kinoko_sqplus_object_destroy(&temporary_object);
-        kinoko_trace_i32("470d00:after-third-dtor-g582", (*kinoko_native_binding_type(0)));
-        setdelegate_result = kinoko_sqplus_object_set_delegate(object, &binding_object);
-        kinoko_trace_i32("470d00:setdelegate-result", setdelegate_result);
-        kinoko_trace_i32("470d00:after-4a9f60-g582", (*kinoko_native_binding_type(0)));
+void trace_integer_type(const char* label) {
+    kinoko_trace_i32(label, *kinoko_native_binding_type(0));
+}
+
+int32_t kinoko_install_root_integer_delegate(void* object) {
+    trace_integer_type("470d00:enter-g582");
+    int32_t result;
+    {
+        RootBindingObject delegate;
+        auto* binding = &delegate.storage;
+        kinoko_sqplus_object_get_delegate(object, binding);
+        trace_integer_type("470d00:after-4aa210-g582");
+        kinoko_trace_i32("470d00:delegate-type", static_cast<int32_t>(binding->value._type));
+        kinoko_trace_i32("470d00:delegate-data", kinoko::script::data_bits(binding->value));
+        if (!kinoko_sqplus_object_exists(binding, "_set")) {
+            trace_integer_type("470d00:after-4aa1a0-g582");
+            {
+                RootBindingObject table;
+                kinoko_sqplus_object_new_table(&table.storage);
+                trace_integer_type("470d00:after-4a91c0-g582");
+                kinoko_sqplus_object_assign(binding, &table.storage);
+                trace_integer_type("470d00:after-4a95c0-g582");
+            }
+            trace_integer_type("470d00:after-first-dtor-g582");
+            const auto bind = [binding](void* method, const char* name, const char* mask, const char* trace) {
+                RootBindingObject function;
+                kinoko_sqplus_bind_object_function(&function.storage, binding, method, name, mask);
+                trace_integer_type(trace);
+            };
+            bind(reinterpret_cast<void*>(&kinoko_sqplus_table_set), "_set", "sn|b|s", "470d00:after-set-binding-g582");
+            trace_integer_type("470d00:after-second-dtor-g582");
+            bind(reinterpret_cast<void*>(&kinoko_sqplus_table_get), "_get", "s", "470d00:after-get-binding-g582");
+            trace_integer_type("470d00:after-third-dtor-g582");
+            const auto installed = kinoko_sqplus_object_set_delegate(object, binding);
+            kinoko_trace_i32("470d00:setdelegate-result", installed);
+            trace_integer_type("470d00:after-4a9f60-g582");
+        }
+        // The legacy return is the payload address reported by the destructor.
+        result = kinoko::script::ObjectView(binding).payload_address();
     }
-    int32_t result = (int32_t)(uintptr_t)kinoko_sqplus_object_destroy(&binding_object);
-    kinoko_trace_i32("470d00:exit-g582", (*kinoko_native_binding_type(0)));
+    trace_integer_type("470d00:exit-g582");
     return result;
 }
-
-static int32_t kinoko_script_show_message(const char* text) {
-    return MessageBoxA((HWND)kinoko_game_window_slot, text, "Message", 0);
 }
+
 
 int32_t kinoko_host_show_message(const char* text) {
-    return kinoko_script_show_message(text);
+    return MessageBoxA(reinterpret_cast<HWND>(kinoko_game_window_slot), text, "Message", 0);
 }
 
-static int32_t kinoko_script_sleep(DWORD milliseconds) {
-    Sleep(milliseconds);
-    return (int32_t)(intptr_t)&kinoko_script_void_result_identity;
-}
-
-int32_t kinoko_host_sleep(int32_t dwMilliseconds) {
-    return kinoko_script_sleep((DWORD)dwMilliseconds);
-}
-
-static int32_t kinoko_script_milliseconds(void) {
-    return (int32_t)timeGetTime();
+int32_t kinoko_host_sleep(int32_t milliseconds) {
+    Sleep(static_cast<DWORD>(milliseconds));
+    return kinoko::legacy::address(&kinoko_script_void_result_identity);
 }
 
 int32_t kinoko_host_milliseconds(void) {
-    return kinoko_script_milliseconds();
-}
-
-static int32_t kinoko_script_close_window(void) {
-    return (int32_t)SendMessageA((HWND)kinoko_game_window_slot, WM_CLOSE, 0, 0);
+    return static_cast<int32_t>(timeGetTime());
 }
 
 int32_t kinoko_host_close_window(void) {
-    return kinoko_script_close_window();
+    return static_cast<int32_t>(SendMessageA(reinterpret_cast<HWND>(kinoko_game_window_slot), WM_CLOSE, 0, 0));
 }
 
 int32_t kinoko_compile_file_native(struct SQVM* vm) {
-    int32_t path;
-    int32_t result;
     HSQOBJECT environment = kinoko::script::borrowed_value(
         kinoko_compile_environment_type, kinoko_compile_environment_slot);
-
-    if (!kinoko_native_string_arg(vm, 2, &path))
-        return 0;
-    
-    if (sq_gettop(vm) > 3 &&
-        sq_getstackobj(vm, 3, &environment) < 0)
-        return -1;
-    result = kinoko_script_compile_file_argument((const char*)(uintptr_t)(path), (const void*)(uintptr_t)((int32_t)(uintptr_t)&kinoko_compile_environment_vtable), vm, static_cast<int32_t>(environment._type), kinoko::script::data_bits(environment), 0);
-    sq_pushbool(vm, ((result) != 0));
+    int32_t path;
+    if (!kinoko_native_string_arg(vm, 2, &path)) return 0;
+    if (sq_gettop(vm) > 3 && SQ_FAILED(sq_getstackobj(vm, 3, &environment))) return -1;
+    const auto result = kinoko_script_compile_file_argument(
+        kinoko::legacy::pointer<const char>(path), &kinoko_compile_environment_vtable, vm,
+        static_cast<int32_t>(environment._type), kinoko::script::data_bits(environment), 0);
+    sq_pushbool(vm, result != 0);
     return 1;
 }
 
 static int32_t kinoko_bind_root_integer(int32_t *object, int32_t value,
                                         const char *name, int32_t flags) {
-    void *slot = kinoko_sqplus_create_variable(object, name);
-    kinoko::script::binding::Variable metadata;
-    int32_t *type = kinoko_native_binding_type(0);
+    auto* slot = kinoko_sqplus_create_variable(object, name);
+    if (!slot) return 0;
+    kinoko::script::binding::Variable metadata{};
+    auto* type = kinoko_native_binding_type(0);
     kinoko_trace_i32("root-integer:g582-before", *type);
-    kinoko_sqplus_initialize_variable(&metadata, value, 0, 0, type, 4, flags);
+    kinoko_sqplus_initialize_variable(&metadata, value, 0, nullptr, type, sizeof(value), flags);
     kinoko_trace_i32("root-integer:g582-after", *type);
-    
-    memcpy(slot, &metadata, sizeof(metadata));
+    kinoko::legacy::store(slot, metadata);
     return kinoko_install_root_integer_delegate(object);
 }
 
 int32_t kinoko_script_bind_root_value(int32_t *object, int32_t *value, char *name, int32_t flags) {
-    return kinoko_bind_root_integer(object, (int32_t)(intptr_t)value, name, flags);
+    return kinoko_bind_root_integer(object, kinoko::legacy::address(value), name, flags);
 }
 
 int32_t kinoko_script_bind_root_integer(int32_t *object, int32_t value, char *name) {
@@ -569,8 +567,8 @@ const struct KinokoAudioHostSymbols* kinoko_audio_host_symbols(void) {
 }
 
 static void kinoko_input_copy(void* destination, void* source) {
-    kinoko_input_manager_assign((KinokoInputManager*)(intptr_t)destination,
-        (const KinokoInputManager*)(intptr_t)source);
+    kinoko_input_manager_assign(static_cast<KinokoInputManager*>(destination),
+                                static_cast<const KinokoInputManager*>(source));
 }
 
 const KinokoCameraMapScriptSymbols *kinoko_camera_map_script_symbols(void) {
@@ -601,8 +599,7 @@ int32_t *kinoko_camera_binding_type(void) {
 }
 
 static void kinoko_map_copy(void* destination, void* source) {
-    kinoko_map_manager_assign(
-        (KinokoMapManager*)(intptr_t)destination, (KinokoMapManager*)(intptr_t)source);
+    kinoko_map_manager_assign(static_cast<KinokoMapManager*>(destination), static_cast<KinokoMapManager*>(source));
 }
 
 int32_t *kinoko_map_binding_type(void) {
@@ -617,7 +614,7 @@ void *kinoko_actor_class_object(void) { return kinoko_actor_class_storage; }
 
 void *kinoko_actor_user_key(void) { return kinoko_actor_user_key_storage; }
 
-struct SQVM *kinoko_actor_default_vm(void) { return (struct SQVM *)kinoko_primary_vm; }
+struct SQVM *kinoko_actor_default_vm(void) { return kinoko_primary_vm; }
 
 void kinoko_actor_motion_host(KinokoActor *actor) { kinoko_actor_update_motion(kinoko_game_collision_state(), actor); }
 
