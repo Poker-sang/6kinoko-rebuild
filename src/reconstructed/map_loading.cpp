@@ -39,8 +39,8 @@ void publish(KinokoMapManager *storage, SQVM *vm, void *map_class, void *root_st
         instance.view().write(upstream::sqplus_create_instance(vm, ObjectView(map_class).value()));
         kinoko_sqplus_object_assign(storage, instance.data());
     }
-    kinoko_sqplus_object_set_instance((void *)(storage), (void *)(storage));
-    kinoko_sqplus_object_raw_set_name((void *)(root_storage), "map", (const void *)(storage));
+    kinoko_sqplus_object_set_instance(storage, storage);
+    kinoko_sqplus_object_raw_set_name(root_storage, "map", storage);
     Object names(vm);
     kinoko_sqplus_object_new_array(names.data(), 0);
     // Original re-reads the holder/count and runtime on every iteration.
@@ -57,9 +57,9 @@ void publish(KinokoMapManager *storage, SQVM *vm, void *map_class, void *root_st
         kinoko_sqplus_object_append(names.data(), text.data());
     }
     kinoko_sqplus_object_reverse(names.data());
-    kinoko_sqplus_object_raw_set_name((void *)(storage), "layer_name", names.data());
+    kinoko_sqplus_object_raw_set_name(storage, "layer_name", names.data());
     Object root(vm);
-    kinoko_sqplus_object_assign(root.data(), (const void *)(root_storage));
+    kinoko_sqplus_object_assign(root.data(), root_storage);
     Object current(vm);
     const auto *name = kinoko_act_document_name(manager.get(&ManagerRecord::source_act));
     kinoko_sqplus_object_get_value(root.data(), current.data(), name);
@@ -102,11 +102,10 @@ extern "C" int32_t kinoko_map_manager_load(KinokoMapManager *storage, const char
         std::free(previous);
     }
     manager.set(&ManagerRecord::player, player);
-    // Null allocation is a retained native boundary. Negative callback results
-    // are NOT failure branches in 46F7EE/46F7F9; continue and re-read the player.
     if (!player) { kinoko_map_manager_clear(storage); return 0; }
-    kinoko_root_table_construct_this((KinokoActRuntime*)(uintptr_t)(address(player)), (struct SQVM*)(vm), (void*)(uintptr_t)(0));
-    kinoko_begin_stage_this((KinokoActRuntime*)(uintptr_t)(address(manager.get(&ManagerRecord::player))), 0);
+    // Both results are ignored. Registration can replace the player before BeginStage.
+    kinoko_root_table_construct_this(player, vm, nullptr);
+    kinoko_begin_stage_this(manager.get(&ManagerRecord::player), 0);
     source = manager.get(&ManagerRecord::source_act);
     manager.set(&ManagerRecord::width, kinoko_act_document_screen_width(source));
     manager.set(&ManagerRecord::height, kinoko_act_document_screen_height(source));
