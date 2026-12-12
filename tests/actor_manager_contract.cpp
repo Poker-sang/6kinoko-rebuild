@@ -1,16 +1,15 @@
-#include "kinoko/integer_map.h"
 #include "kinoko/actor_manager.h"
+#include "kinoko/actor_owner_list.h"
 #include "kinoko/actor_records.hpp"
 #include "kinoko/actor_pool_dispatch.hpp"
 #include "kinoko/actor_priority.h"
 #include "kinoko/native_buffer.h"
-#include "kinoko/legacy_memory.hpp"
 #include <array>
+#include <new>
 #include <vector>
 #include <cstdio>
 #include <cstdlib>
 using namespace kinoko::actor;
-using kinoko::legacy::address;
 namespace {
 ManagerPrefix manager{};
 std::array<ActorRecord,6> actors{};
@@ -18,6 +17,8 @@ std::vector<int> steps,motions,renders,retired,phases;
 bool mutate=false, observe_retirement=false, insert_during_clear=false, clear_during_tick=false;
 std::vector<int> retirement_counts;
 bool initialize_ok=true;
+bool fail_pool = false;
+int layer_count = 0, rollbacks = 0;
 uint32_t next_handle=1;
 KinokoActor *actor_at(size_t i) { return reinterpret_cast<KinokoActor *>(&actors[i]); }
 KinokoActorManager *receiver() { return reinterpret_cast<KinokoActorManager *>(&manager); }
@@ -42,19 +43,26 @@ int32_t __fastcall retire_pool(KinokoActorPool *,void *,uint32_t handle) {
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"manager line %d: %s\n",__LINE__,#x);return 1; } } while(0)
 }
 extern "C" {
-// Host dependencies are deliberately inert; the scheduler and priority/native
-// buffers below are production implementations. Integration remains in stage_contract.
+// The host supplies the pool and layer methods. Exercise the real manager
+// containers even when construction fails midway.
 const void *kinoko_actor_owner_methods(void) { return nullptr; }
-const void *kinoko_actor_render_layer_methods(void) { return nullptr; }
-KinokoActorPool *kinoko_actor_pool_construct(KinokoActorPool *p) { return p; }
-void kinoko_actor_owner_list_construct(KinokoActorManager *) {}
+const void *kinoko_actor_render_layer_methods(void) {
+    if (++layer_count == 2) throw std::bad_alloc();
+    return nullptr;
+}
+KinokoActorPool *kinoko_actor_pool_construct(KinokoActorPool *p) { return fail_pool ? nullptr : p; }
+void kinoko_actor_owner_list_construct(KinokoActorManager *owner) { manager.owner_list = owner; }
+KinokoActorManager* __fastcall kinoko_method_actor_owner_delete(KinokoActorManager* owner, void*, unsigned char flags) {
+    require(!flags && owner == receiver() && manager.owner_list == owner);
+    require((manager.pool == nullptr) == fail_pool);
+    require(!manager.animations.head && !manager.animation_lookup.owner && !manager.textures.owner && !manager.actors.head);
+    std::free(manager.pool);
+    ++rollbacks;
+    return owner;
+}
 uint32_t kinoko_actor_owner_list_size(KinokoActorManager *) { return 512; }
 void kinoko_actor_owner_list_clear(KinokoActorManager *) {}
 KinokoActor *kinoko_actor_owner_list_acquire(KinokoActorManager *) { return nullptr; }
-KinokoIntegerMap* kinoko_integer_map_create(void) { return 0; }
-void kinoko_animation_list_construct(void*) {}
-void kinoko_animation_lookup_construct(KinokoActorManager*) {}
-void kinoko_integer_vector_construct(KinokoIntegerVector*) {}
 KinokoActor* kinoko_actor_set_init_data(KinokoActor* a,const void*) { return a; }
 int32_t kinoko_actor_initialize(KinokoActor *,KinokoActorManager *,const KinokoOwnedObjectWords *,float,float,float,const KinokoOwnedObjectWords *) { return initialize_ok; }
 int32_t kinoko_collision_dispatch_all(KinokoActorManager *) { phases.push_back(1);return 0; }
@@ -79,12 +87,18 @@ int32_t kinoko_actor_render_host(KinokoActor *actor,KinokoCamera *) {
 }
 }
 int main() {
+    fail_pool = true;
+    CHECK(!kinoko_actor_manager_construct(receiver()) && rollbacks == 1 && !layer_count);
+    fail_pool = false;
+    CHECK(!kinoko_actor_manager_construct(receiver()) && rollbacks == 2 && layer_count == 2);
+    CHECK(!manager.pool && !manager.owner_list && !manager.render_layers[0]);
+
     // Native thiscall dispatch must remain real virtual dispatch, including
     // the two argument words and callee stack cleanup.
     void *methods[]{reinterpret_cast<void *>(&delete_pool),reinterpret_cast<void *>(&acquire_pool),reinterpret_cast<void *>(&retire_pool)};
     void **pool=methods;
     manager.pool=reinterpret_cast<KinokoActorPool *>(&pool);
-    kinoko_priority_construct((void *)(intptr_t)(address(&manager.actors)));
+    kinoko_priority_construct(&manager.actors);
     std::array<RenderLayerRecord,4> layers{};
     for (size_t i=0;i<4;++i) manager.render_layers[i]=&layers[i];
     const int priorities[]{0xffff,-1,7,0x10000,7,0};
@@ -126,7 +140,7 @@ int main() {
     layers[1].end = end;
     CHECK(kinoko_actor_manager_render_layer(receiver(),nullptr,1)==12);
     CHECK((renders==std::vector<int>{4,2}));
-    kinoko_priority_clear((void *)(intptr_t)(address(&manager.actors)));
+    kinoko_priority_clear(&manager.actors);
     for (auto &actor:actors) actor.priority_entry=nullptr;
     for (size_t i=0;i<4;++i) { actors[i].priority=0;CHECK(kinoko_actor_manager_reindex(receiver(),actor_at(i))); }
     actors[4].priority=0;
@@ -175,7 +189,7 @@ int main() {
     CHECK(kinoko_actor_activate(actor_at(5),reinterpret_cast<KinokoCamera *>(&camera),64));
     actors[5].world_bounds.left=74.01f;actors[5].active=0;
     CHECK(!kinoko_actor_activate(actor_at(5),reinterpret_cast<KinokoCamera *>(&camera),64));
-    kinoko_priority_destroy((void *)(intptr_t)(address(&manager.actors)));
+    kinoko_priority_destroy(&manager.actors);
     kinoko_native_buffer_destroy(&manager.iteration);
     kinoko_native_buffer_destroy(&manager.callback_candidates);
     std::puts("PASS: priority partitions, stable reinsertion, callback masks, deferred ownership and creation failure");

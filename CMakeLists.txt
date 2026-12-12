@@ -655,6 +655,8 @@ set_source_files_properties(
     tests/stage_owner_contract.cpp
     src/reconstructed/act_document.cpp
     src/reconstructed/act_document_clone.cpp
+    src/reconstructed/actor_manager.cpp
+    tests/actor_manager_contract.cpp
     src/reconstructed/map_loading.cpp
     src/squirrel/act_binding.cpp
     PROPERTIES COMPILE_OPTIONS "/EHsc-")
@@ -865,6 +867,7 @@ add_test(NAME actor_initialization_contract COMMAND kinoko_actor_initialization_
 
 add_executable(kinoko_actor_manager_contract tests/actor_manager_contract.cpp
     src/reconstructed/actor_manager.cpp src/reconstructed/actor_priority.cpp
+    src/reconstructed/animation_storage.cpp src/reconstructed/integer_vector.cpp
     src/reconstructed/native_buffer.cpp)
 target_include_directories(kinoko_actor_manager_contract PRIVATE include)
 target_compile_options(kinoko_actor_manager_contract PRIVATE /Od /RTC1)

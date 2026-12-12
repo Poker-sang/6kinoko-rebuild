@@ -293,7 +293,7 @@ extern "C" void kinoko_application_shutdown() {
 }
 extern "C" int kinoko_application_run(HINSTANCE instance, int show_command) {
     using namespace kinoko::application;
-    kinoko_application_initialize_host();
+    if (!kinoko_application_initialize_host()) return 0;
     kinoko::windows::HandleOwner singleton(CreateMutexA(nullptr, TRUE, kinoko_application_title()));
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 1;
     char executable[MAX_PATH]{};

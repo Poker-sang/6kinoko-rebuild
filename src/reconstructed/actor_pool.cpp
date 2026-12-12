@@ -36,7 +36,7 @@ struct PoolHost {
     CRITICAL_SECTION lock;
     uint32_t unknown76;
 };
-static_assert(sizeof(PoolHost)==80 && offsetof(PoolHost,lock)==52);
+static_assert(sizeof(PoolHost) == KINOKO_ACTOR_POOL_BYTES && offsetof(PoolHost, lock) == 52);
 using PoolView=kinoko::native::RecordView<PoolHost>;
 PoolView host(KinokoActorPool* manager) { return PoolView(manager); }
 Pool& pool(KinokoActorPool* manager) { return *host(manager).get(&PoolHost::state); }
