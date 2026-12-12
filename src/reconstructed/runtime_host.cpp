@@ -331,24 +331,25 @@ int32_t kinoko_compile_file_native(struct SQVM* vm) {
     return 1;
 }
 
-static int32_t kinoko_bind_root_integer(int32_t *object, int32_t value,
-                                        const char *name, int32_t flags) {
+static int32_t kinoko_bind_root_integer(void* object, int32_t value,
+                                        const char* name, int32_t flags) {
     auto* slot = kinoko_sqplus_create_variable(object, name);
     if (!slot) return 0;
     kinoko::script::binding::Variable metadata{};
     auto* type = kinoko_native_binding_type(0);
     kinoko_trace_i32("root-integer:g582-before", *type);
-    kinoko_sqplus_initialize_variable(&metadata, value, 0, nullptr, type, sizeof(value), flags);
+    if (!kinoko_sqplus_initialize_variable(&metadata, value, 0, nullptr, type, sizeof(value), flags))
+        return 0;
     kinoko_trace_i32("root-integer:g582-after", *type);
     kinoko::legacy::store(slot, metadata);
     return kinoko_install_root_integer_delegate(object);
 }
 
-int32_t kinoko_script_bind_root_value(int32_t *object, int32_t *value, char *name, int32_t flags) {
-    return kinoko_bind_root_integer(object, kinoko::legacy::address(value), name, flags);
+int32_t kinoko_script_bind_root_value(void* object, int32_t* storage, const char* name, int32_t flags) {
+    return kinoko_bind_root_integer(object, kinoko::legacy::address(storage), name, flags);
 }
 
-int32_t kinoko_script_bind_root_integer(int32_t *object, int32_t value, char *name) {
+int32_t kinoko_script_bind_root_integer(void* object, int32_t value, const char* name) {
     return kinoko_bind_root_integer(object, value, name, 2);
 }
 
@@ -452,7 +453,7 @@ __declspec(noinline) void kinoko_trace_i32(const char *label,
     kinoko_trace(message);
 }
 
-static SQVM* kinoko_open_primary_script_vm(int32_t stack_size) {
+SQVM* kinoko_script_open_primary_vm(int32_t stack_size) {
     kinoko_sq_set_context_exchange(kinoko_exchange_source_receiver);
     auto* vm = kinoko_sq_open(stack_size);
     kinoko_active_vm = vm;
@@ -465,8 +466,12 @@ const KinokoSqplusVmSlots *kinoko_sqplus_vm_slots(void) {
     return &slots;
 }
 
-struct SQVM *kinoko_script_open_primary_vm(int32_t stack_size) {
-    return kinoko_open_primary_script_vm(stack_size);
+void kinoko_script_release_owned_state(SQSharedState* state) {
+    if (kinoko_primary_shared_state == state) {
+        kinoko_active_vm = nullptr;
+        kinoko_primary_shared_state = nullptr;
+    }
+    kinoko_sq_delete_shared_state(state);
 }
 
 const void* kinoko_sqrat_object_vtable(void) { return &kinoko_sqrat_object_methods_storage; }

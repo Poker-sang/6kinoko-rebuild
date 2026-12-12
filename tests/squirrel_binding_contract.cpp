@@ -15,6 +15,7 @@ using namespace kinoko::script::binding;
 
 namespace {
 ObjectStorage root_storage{};
+ObjectStorage* active_root = &root_storage;
 void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
@@ -31,7 +32,7 @@ void kinoko_trace(const char*) {}
 void kinoko_trace_i32(const char*, int32_t) {}
 void kinoko_trace_squirrel_name(const char*, int32_t) {}
 void kinoko_host_free_allocation(int32_t* p) { std::free(p); }
-void * kinoko_sqplus_root_object(void) { return (void *)(intptr_t)(address(&root_storage)); }
+void* kinoko_sqplus_root_object(void) { return active_root; }
 int32_t  kinoko_sqplus_select_vm(struct SQVM * vm) { kinoko_primary_vm = vm; return 1; }
 int32_t* kinoko_native_binding_type(int32_t category) {
     return category == -1 ? kinoko_sqplus_game_type(0,
@@ -196,18 +197,24 @@ void lookup_contract(HSQUIRRELVM vm) {
     StackTop stack(vm);
     Object table(vm); new_table(vm, table.view());
     const std::string longname(300, 'n');
-    const auto data = (int32_t)(intptr_t)(kinoko_sqplus_create_variable((void *)(intptr_t)(table.location()), (const char *)(longname.c_str())));
-    require(data != 0, "allocate variable metadata");
-    require((int32_t)(intptr_t)(kinoko_sqplus_create_variable((void *)(intptr_t)(table.location()), (const char *)(longname.c_str()))) == data, "reuse metadata identity");
-    require((int32_t)(intptr_t)(kinoko_sqplus_create_variable((void *)(intptr_t)(table.location()), (const char *)(longname.substr(0, 255).c_str()))) == data, "prefix truncates at 255 characters");
+    auto* data = kinoko_sqplus_create_variable(table.data(), longname.c_str());
+    require(data, "allocate variable metadata");
+    require(kinoko_sqplus_create_variable(table.data(), longname.c_str()) == data, "reuse metadata identity");
+    require(kinoko_sqplus_create_variable(table.data(), longname.substr(0, 255).c_str()) == data,
+            "prefix truncates at 255 characters");
     const Variable info{17, 0, 0, 0, 4, Constant}; store(data, info);
+    active_root = nullptr;
+    const auto bound = kinoko_sqplus_bind_integer(table.data(), nullptr, 29, longname.c_str(), 0);
+    active_root = &root_storage;
+    require(!bound && std::memcmp(data, &info, sizeof(info)) == 0,
+            "missing root leaves existing variable metadata intact");
     table.view().push(vm); sq_pushstring(vm, longname.c_str(), -1);
     int32_t context[2] = {static_cast<int32_t>(sq_gettop(vm)), address(vm)};
     // Use indices 1/2 exactly as a real native frame.
     require(context[0] == 2, "isolated variable test frame");
     void* found = nullptr;
-    require(kinoko_sqplus_find_table_variable(&found, context) == 0 && address(found) == data, "source table metadata lookup");
-    require(kinoko_sqplus_find_variable(context, &found) == 0 && address(found) == data, "source raw metadata lookup");
+    require(kinoko_sqplus_find_table_variable(&found, context) == 0 && found == data, "source table metadata lookup");
+    require(kinoko_sqplus_find_variable(context, &found) == 0 && found == data, "source raw metadata lookup");
     sq_pop(vm, 1); sq_pushstring(vm, "absent", -1);
     sq_throwerror(vm, "sentinel");
     require(kinoko_sqplus_find_table_variable(&found, context) == -1 && found == 0, "missing table metadata");
@@ -218,10 +225,10 @@ void lookup_contract(HSQUIRRELVM vm) {
     sq_settop(vm, 0);
     table.view().push(vm); sq_pushstring(vm, "_vshort", -1); sq_newuserdata(vm, 19);
     require(SQ_SUCCEEDED(sq_rawset(vm, -3)), "install short metadata"); sq_pop(vm, 1);
-    require((int32_t)(intptr_t)(kinoko_sqplus_create_variable((void *)(intptr_t)(table.location()), (const char *)("short"))) == 0, "reject undersized existing metadata");
+    require(!kinoko_sqplus_create_variable(table.data(), "short"), "reject undersized existing metadata");
     table.view().push(vm); sq_pushstring(vm, "_vwrong", -1); sq_pushinteger(vm, 55);
     require(SQ_SUCCEEDED(sq_rawset(vm, -3)), "install wrong-type metadata"); sq_pop(vm, 1);
-    require((int32_t)(intptr_t)(kinoko_sqplus_create_variable((void *)(intptr_t)(table.location()), (const char *)("wrong"))) == 0, "never replace wrong-type metadata");
+    require(!kinoko_sqplus_create_variable(table.data(), "wrong"), "never replace wrong-type metadata");
     for (const char* key : {"short", "wrong"}) {
         table.view().push(vm); sq_pushstring(vm, key, -1);
         context[0] = 2;

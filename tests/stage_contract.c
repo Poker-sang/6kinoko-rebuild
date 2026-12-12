@@ -5799,7 +5799,9 @@ static int test_owned_states(int at_exit) {
     kinoko_sqplus_release_vm_wrappers();
     kinoko_sq_release_owned_states();
     check_owned_exit();
+    CHECK(!kinoko_stack_vm() && !kinoko_primary_shared_state);
     kinoko_sq_release_owned_states();
+    CHECK(!kinoko_sqplus_root_object());
     CHECK(owned_release_count == 2);
     sq_pushinteger(external, 123);
     SQInteger value = 0;

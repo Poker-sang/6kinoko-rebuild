@@ -1,8 +1,8 @@
+#pragma once
 #include "kinoko/input_manager.h"
 #include "kinoko/script_file.h"
 #include "kinoko/game_script_api.h"
 #include "kinoko/game_runtime.h"
-#pragma once
 #include "kinoko/squirrel_native_calls.h"
 #include "kinoko/csv_bridge.h"
 #include "kinoko/audio_runtime.h"
@@ -23,8 +23,6 @@ int32_t kinoko_native_integer_entry(struct SQVM* a1);
 int32_t kinoko_native_string_two_integer_truth_callback(struct SQVM* a1);
 int32_t kinoko_native_string_three_integer_truth_callback(struct SQVM* a1);
 int32_t kinoko_native_two_integer_entry(struct SQVM* a1);
-int32_t kinoko_script_bind_root_value(int32_t * a1, int32_t * a2, char * a3, int32_t a4);
-int32_t kinoko_script_bind_root_integer(int32_t * a1, int32_t a2, char * a3);
 int32_t kinoko_compile_file_native(struct SQVM* vm);
 void kinoko_trace(const char*);
 void kinoko_trace_i32(const char*, int32_t);

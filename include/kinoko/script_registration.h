@@ -28,6 +28,8 @@ int32_t kinoko_register_camera_binding(void);
 int32_t kinoko_register_map_binding(void);
 int32_t kinoko_register_root_bindings_entry(void);
 void kinoko_register_global_methods(void* root_table);
+int32_t kinoko_script_bind_root_value(void* object, int32_t* storage, const char* name, int32_t flags);
+int32_t kinoko_script_bind_root_integer(void* object, int32_t value, const char* name);
 #ifdef __cplusplus
 }
 #endif

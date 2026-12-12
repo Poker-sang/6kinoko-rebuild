@@ -8,8 +8,6 @@
 namespace {
 using namespace kinoko::script;
 using namespace kinoko::script::binding;
-inline SQVM*& primary_vm_slot = kinoko_act_vm;
-inline auto show_call_stack_entry = kinoko_native_no_arguments_entry;
 template<class Function> void* entry(Function function) {
     return reinterpret_cast<void*>(function);
 }
@@ -55,18 +53,18 @@ constexpr Constant constants[] = {
 } // namespace
 
 extern "C" void kinoko_register_global_methods(void* root_table) {
-    if (!current_vm() || !root_table) return;
+    auto* vm = current_vm();
+    if (!vm || !root_table) return;
     // Store the address directly: MSVC's generic entry deduction can lose the
     // explicit throwing C-linkage function type under /EHsc.
     void* target = entry(reinterpret_cast<int32_t (__cdecl *)(void)>(
         &kinoko_script_show_call_stack));
     if (!kinoko_sqrat_bind_object_function(root_table, "ShowCallStack", &target, sizeof(target),
-            entry(show_call_stack_entry), 0)) return;
+            entry(kinoko_native_no_arguments_entry), 0)) return;
     target = entry(&kinoko_script_compile_file_argument);
     if (!kinoko_sqrat_bind_object_function(root_table, "CompileFile", &target, sizeof(target),
             entry(kinoko_compile_file_native), 0)) return;
     for (const auto& method : methods) {
-        auto* vm = current_vm();
         StackTop stack(vm);
         sq_pushroottable(vm);
         if (!bind_method(vm, method.name, method.target, method.wrapper)) return;
@@ -78,69 +76,66 @@ namespace {
 // Its HSQOBJECT is an external reference, not a SQObjectPtr placement object.
 struct RootTableStorage {
     const void* vtable;
-    SQVM *vm;
+    SQVM* vm;
     HSQOBJECT value;
-    int32_t owns_value;
+    int32_t owns_value = 1;
+
+    explicit RootTableStorage(SQVM* machine)
+        : vtable(kinoko_sqrat_root_vtable()), vm(machine), value(upstream::sqrat_root(vm)) {}
+    RootTableStorage(const RootTableStorage&) = delete;
+    RootTableStorage& operator=(const RootTableStorage&) = delete;
+    ~RootTableStorage() {
+        if (owns_value) sq_release(vm, &value);
+    }
+    int32_t release() {
+        owns_value = 0;
+        return sq_release(vm, &value);
+    }
 };
 static_assert(sizeof(RootTableStorage) == 20);
 static_assert(offsetof(RootTableStorage, value) == 8);
 static_assert(offsetof(RootTableStorage, owns_value) == 16);
 
-void bind_root_mask(ObjectStorage &object, int32_t *storage, const char *name,
+void bind_root_mask(int32_t* storage, const char* name,
                     const char *result_label, const char *storage_label,
                     const char *type_label, const char *data_label,
                     const char *present_label) {
-    kinoko_sqplus_object_copy_construct(&object, kinoko_sqplus_root_object());
-    const auto result = kinoko_script_bind_root_value(reinterpret_cast<int32_t *>(&object),
-        storage, const_cast<char *>(name), 0);
-    const auto value = ObjectView(&object).value();
+    LocalHostObject object(kinoko_sqplus_root_object());
+    const auto result = kinoko_script_bind_root_value(&object.storage, storage, name, 0);
+    const auto value = object.storage.value;
     kinoko_trace_i32(result_label, result);
     kinoko_trace_i32(storage_label, *storage);
     kinoko_trace_i32(type_label, value._type);
     kinoko_trace_i32(data_label, data_bits(value));
-    kinoko_trace_i32(present_label, kinoko_sqplus_object_exists(&object, name));
-    kinoko_sqplus_object_destroy(&object);
+    kinoko_trace_i32(present_label, kinoko_sqplus_object_exists(&object.storage, name));
 }
 
 int32_t kinoko_register_root_bindings() {
     kinoko_trace("473010:enter");
-    kinoko_script_initialize_root();
-    primary_vm_slot = current_vm();
-    auto* vm_address = primary_vm_slot;
-    RootTableStorage root{};
-    root.vtable = kinoko_sqrat_object_vtable();
-    root.vm = current_vm();
-    root.owns_value = 1;
-    sq_resetobject(&root.value);
-    root.vtable = kinoko_sqrat_root_vtable();
-    sq_pushroottable(current_vm());
-    sq_getstackobj(current_vm(), -1, &root.value);
-    sq_addref(root.vm, &root.value);
-    sq_pop(current_vm(), 1);
+    const auto* script_root = kinoko_script_initialize_root();
+    kinoko_act_vm = current_vm();
+    if (!script_root || !kinoko_act_vm) return 0;
+    RootTableStorage root(kinoko_act_vm);
     kinoko_register_global_methods(&root);
 
-    ObjectStorage object{};
-    bind_root_mask(object, &kinoko_game_masks.update, "updateMask",
+    bind_root_mask(&kinoko_game_masks.update, "updateMask",
         "473010:update-bind-result", "473010:update-storage",
         "473010:update-object-type", "473010:update-object-data",
         "473010:update-present");
-    bind_root_mask(object, &kinoko_game_masks.render, "renderMask",
+    bind_root_mask(&kinoko_game_masks.render, "renderMask",
         "473010:render-bind-result", "473010:render-storage",
         "473010:render-object-type", "473010:render-object-data",
         "473010:render-present");
-    for (const auto &constant : constants) {
-        kinoko_sqplus_object_copy_construct(&object, kinoko_sqplus_root_object());
-        kinoko_script_bind_root_integer(reinterpret_cast<int32_t *>(&object),
-                        constant.value, const_cast<char *>(constant.name));
-        kinoko_sqplus_object_destroy(&object);
+    for (const auto& constant : constants) {
+        LocalHostObject object(kinoko_sqplus_root_object());
+        kinoko_script_bind_root_integer(&object.storage, constant.value, constant.name);
     }
     kinoko_actor_register_script_class();
     kinoko_register_input_class();
     kinoko_register_camera_binding();
     kinoko_register_map_binding();
-    kinoko_script_load_file(const_cast<char *>("data/script/class_def.nut"),
-                            kinoko_script_root());
-    return sq_release(root.vm, &root.value);
+    kinoko_script_load_file("data/script/class_def.nut", script_root);
+    return root.release();
 }
 } // namespace
 extern "C" int32_t kinoko_register_root_bindings_entry(void) { return kinoko_register_root_bindings(); }

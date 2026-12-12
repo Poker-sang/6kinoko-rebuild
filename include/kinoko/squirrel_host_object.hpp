@@ -24,6 +24,7 @@ static_assert(sizeof(ObjectStorage) == 12 && offsetof(ObjectStorage, value) == 4
 struct LocalHostObject {
     ObjectStorage storage{};
     LocalHostObject() { kinoko_sqplus_object_initialize(&storage); }
+    explicit LocalHostObject(const void* source) { kinoko_sqplus_object_copy_construct(&storage, source); }
     ~LocalHostObject() { kinoko_sqplus_object_destroy(&storage); }
     LocalHostObject(const LocalHostObject&) = delete;
     LocalHostObject& operator=(const LocalHostObject&) = delete;
