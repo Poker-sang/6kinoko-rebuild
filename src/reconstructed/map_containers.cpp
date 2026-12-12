@@ -21,12 +21,13 @@ Containers& state(KinokoMapManager* manager) { return *manager_view(manager).get
 }
 using namespace kinoko::map;
 extern "C" void kinoko_map_containers_construct(KinokoMapManager* manager) {
-    manager_view(manager).set(&ManagerRecord::containers, new Containers);
+    manager_view(manager).set(&ManagerRecord::containers, kinoko::legacy::try_new<Containers>());
 }
 extern "C" void kinoko_map_containers_clear(KinokoMapManager* manager) {
-    auto& value = state(manager);
-    value.events.clear(); // 46F620 retains vector capacity
-    value.layers.clear(); // borrowed layout values are never destroyed here
+    auto* value = manager_view(manager).get(&ManagerRecord::containers);
+    if (!value) return;
+    value->events.clear(); // 46F620 retains vector capacity
+    value->layers.clear(); // borrowed layout values are never destroyed here
 }
 extern "C" void kinoko_map_containers_destroy(KinokoMapManager* manager) {
     delete manager_view(manager).get(&ManagerRecord::containers);
@@ -43,7 +44,9 @@ extern "C" void kinoko_map_containers_assign(KinokoMapManager* destination, Kino
     out.events.assign(in.events.begin(), in.events.end());
 }
 extern "C" KinokoRenderLayer* kinoko_map_append_render(KinokoMapManager* manager, KinokoActLayout* layout) {
-    auto& layers = state(manager).layers;
+    auto* containers = manager ? manager_view(manager).get(&ManagerRecord::containers) : nullptr;
+    if (!containers) return nullptr;
+    auto& layers = containers->layers;
     if (layers.size() == layers.max_size()) return nullptr;
     try {
         layers.push_back({render_layer_vtable, layout});
@@ -60,8 +63,17 @@ extern "C" KinokoRenderLayer* kinoko_map_render_at(KinokoMapManager* manager, ui
     if (index >= layers.size()) return nullptr;
     return reinterpret_cast<KinokoRenderLayer*>(&*std::next(layers.begin(), index));
 }
-extern "C" void kinoko_map_append_event(KinokoMapManager* manager, KinokoActLayout* layout) {
-    state(manager).events.push_back(layout);
+extern "C" int32_t kinoko_map_append_event(KinokoMapManager* manager, KinokoActLayout* layout) {
+    auto* containers = manager ? manager_view(manager).get(&ManagerRecord::containers) : nullptr;
+    if (!containers) return 0;
+    auto& events = containers->events;
+    if (events.size() == events.max_size()) return 0;
+    try {
+        events.push_back(layout);
+        return 1;
+    } catch (const std::bad_alloc&) {
+        return 0;
+    }
 }
 extern "C" uint32_t kinoko_map_event_count(KinokoMapManager* manager) {
     return static_cast<uint32_t>(state(manager).events.size());

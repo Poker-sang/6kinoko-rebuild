@@ -12,7 +12,7 @@ void kinoko_map_containers_assign(KinokoMapManager* destination, KinokoMapManage
 KinokoRenderLayer* kinoko_map_append_render(KinokoMapManager* manager, KinokoActLayout* layout);
 uint32_t kinoko_map_render_count(KinokoMapManager* manager);
 KinokoRenderLayer* kinoko_map_render_at(KinokoMapManager* manager, uint32_t index);
-void kinoko_map_append_event(KinokoMapManager* manager, KinokoActLayout* layout);
+int32_t kinoko_map_append_event(KinokoMapManager* manager, KinokoActLayout* layout);
 uint32_t kinoko_map_event_count(KinokoMapManager* manager);
 KinokoActLayout* kinoko_map_event_at(KinokoMapManager* manager, uint32_t index);
 uint32_t kinoko_map_event_capacity(KinokoMapManager* manager);

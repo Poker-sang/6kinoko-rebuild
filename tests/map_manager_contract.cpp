@@ -4,6 +4,7 @@
 #include "kinoko/act_resource.h"
 #include "kinoko/stage_records.hpp"
 #include "kinoko/legacy_memory.hpp"
+#include "allocation_failure.hpp"
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -45,10 +46,18 @@ int32_t kinoko_act_update_frame(KinokoActRuntime* player) {
 }
 }
 int main() {
+    using kinoko::test::allocations_before_failure;
     struct Storage { ManagerRecord manager; unsigned char tail[32]; } bytes{};
     std::memset(bytes.tail, 0x6d, sizeof(bytes.tail));
     active = reinterpret_cast<KinokoMapManager *>(&bytes.manager);
     bytes.manager.width = 777;
+    calls.reserve(8); // The fixture's own bookkeeping must not consume the fault.
+    allocations_before_failure = 0;
+    CHECK(!kinoko_map_manager_construct(active));
+    CHECK(allocations_before_failure == -1 && !bytes.manager.containers);
+    CHECK(!bytes.manager.source_act && !bytes.manager.source_holder && !bytes.manager.player);
+    kinoko_map_manager_clear(active);
+    calls.clear();
     CHECK(kinoko_map_manager_construct(active) == active);
     CHECK(bytes.manager.width == 777);
     for (auto byte : bytes.tail) CHECK(byte == 0x6d); // No old 512-byte memset.
@@ -68,8 +77,12 @@ int main() {
     camera.x = 100; camera.y = 200; camera.center_x = 98.75f; camera.center_y = 203.5f;
     CHECK(kinoko_map_manager_prepare(active, reinterpret_cast<KinokoCamera *>(&camera)) == bytes.manager.source_act);
     CHECK(document->offset_x == -2 && document->offset_y == 3);
-    kinoko_map_append_render(active, 0);
-    kinoko_map_append_event(active, 0);
+    allocations_before_failure = 0;
+    CHECK(!kinoko_map_append_render(active, nullptr) && !kinoko_map_render_count(active));
+    allocations_before_failure = 0;
+    CHECK(!kinoko_map_append_event(active, nullptr) && !kinoko_map_event_count(active));
+    CHECK(kinoko_map_append_render(active, nullptr));
+    CHECK(kinoko_map_append_event(active, nullptr));
     const auto capacity = kinoko_map_event_capacity(active);
     kinoko_map_manager_clear(active);
     CHECK((calls == std::vector<int>{0,5,6,1,2,4}));

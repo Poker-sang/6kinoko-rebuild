@@ -28,17 +28,17 @@ extern "C" KinokoMapManager *kinoko_map_manager_construct(KinokoMapManager *stor
     if (!storage) return nullptr;
     const ManagerView manager(storage);
     // 46F4C0 initializes owners only; query results/dimensions survive clear.
-    kinoko_sqplus_object_initialize((void *)(storage));
+    kinoko_sqplus_object_initialize(storage);
     manager.set(&ManagerRecord::player, static_cast<KinokoActRuntime *>(nullptr));
-    kinoko_map_containers_construct(storage);
     manager.set(&ManagerRecord::source_act, static_cast<KinokoActDocument *>(nullptr));
     manager.set(&ManagerRecord::source_holder, static_cast<KinokoActSourceHolder *>(nullptr));
-    return storage;
+    kinoko_map_containers_construct(storage);
+    return manager.get(&ManagerRecord::containers) ? storage : nullptr;
 }
 extern "C" void kinoko_map_manager_clear(KinokoMapManager *storage) {
     if (!storage) return;
     const ManagerView manager(storage);
-    kinoko_sqplus_object_reset((void *)(storage));
+    kinoko_sqplus_object_reset(storage);
     kinoko_map_containers_clear(storage);
     // 46F682 saves the runtime before its destructor; delete that same pointer.
     auto *player = manager.get(&ManagerRecord::player);
@@ -66,7 +66,7 @@ extern "C" int32_t kinoko_map_manager_update(KinokoMapManager *storage) {
     }
     kinoko_act_increment_frame(player, nullptr);
     // 46F0C5 reloads the receiver after IncrementFrame.
-    const auto result = kinoko_act_update_frame((KinokoActRuntime*)(uintptr_t)(address(manager.get(&ManagerRecord::player))));
+    const auto result = kinoko_act_update_frame(manager.get(&ManagerRecord::player));
     if (trace) kinoko_trace_i32("46f0b0:result", result);
     return result;
 }

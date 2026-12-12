@@ -672,7 +672,7 @@ add_executable(kinoko_act_layer_span_contract tests/act_layer_span_contract.cpp)
 target_include_directories(kinoko_act_layer_span_contract PRIVATE include)
 add_asset_free_test(act_layer_span_contract kinoko_act_layer_span_contract)
 
-add_executable(kinoko_act_script_text_contract tests/act_script_text_contract.cpp)
+add_executable(kinoko_act_script_text_contract tests/act_script_text_contract.cpp tests/allocation_failure.cpp)
 target_include_directories(kinoko_act_script_text_contract PRIVATE include "${KINOKO_SQUIRREL2_ROOT}/include")
 target_link_libraries(kinoko_act_script_text_contract PRIVATE kinoko_squirrel_cpp_vm kinoko_legacy_string)
 add_asset_free_test(act_script_text_contract kinoko_act_script_text_contract)
@@ -716,7 +716,7 @@ target_compile_options(kinoko_act_document_optimized_contract PRIVATE /O2)
 add_asset_free_test(act_document_optimized_contract kinoko_act_document_optimized_contract)
 
 add_executable(kinoko_stage_owner_contract
-    tests/stage_owner_contract.cpp src/reconstructed/stage_runtime.cpp
+    tests/stage_owner_contract.cpp tests/allocation_failure.cpp src/reconstructed/stage_runtime.cpp
     src/reconstructed/stage_cleanup.cpp src/reconstructed/act_source.cpp)
 target_include_directories(kinoko_stage_owner_contract PRIVATE include "${KINOKO_SQUIRREL2_ROOT}/include")
 target_compile_options(kinoko_stage_owner_contract PRIVATE /O2)
@@ -845,7 +845,7 @@ target_include_directories(kinoko_actor_render_contract PRIVATE include)
 target_link_libraries(kinoko_actor_render_contract PRIVATE kinoko_native_methods)
 add_asset_free_test(actor_render_contract kinoko_actor_render_contract)
 
-add_executable(kinoko_pat_animation_contract tests/pat_animation_contract.cpp)
+add_executable(kinoko_pat_animation_contract tests/pat_animation_contract.cpp tests/allocation_failure.cpp)
 target_include_directories(kinoko_pat_animation_contract PRIVATE include)
 target_link_libraries(kinoko_pat_animation_contract PRIVATE kinoko_native_methods)
 add_asset_free_test(pat_animation_contract kinoko_pat_animation_contract)
@@ -866,7 +866,7 @@ target_include_directories(kinoko_actor_initialization_contract PRIVATE include
 target_compile_options(kinoko_actor_initialization_contract PRIVATE /Od /RTC1)
 add_test(NAME actor_initialization_contract COMMAND kinoko_actor_initialization_contract)
 
-add_executable(kinoko_actor_manager_contract tests/actor_manager_contract.cpp
+add_executable(kinoko_actor_manager_contract tests/actor_manager_contract.cpp tests/allocation_failure.cpp
     src/reconstructed/actor_manager.cpp src/reconstructed/actor_priority.cpp
     src/reconstructed/animation_storage.cpp src/reconstructed/integer_vector.cpp
     src/reconstructed/native_buffer.cpp)
@@ -898,12 +898,12 @@ target_include_directories(kinoko_map_loading_contract PRIVATE include "${KINOKO
 target_compile_options(kinoko_map_loading_contract PRIVATE /O2 /EHsc-)
 add_test(NAME map_loading_contract COMMAND kinoko_map_loading_contract)
 
-add_executable(kinoko_map_manager_contract tests/map_manager_contract.cpp
+add_executable(kinoko_map_manager_contract tests/map_manager_contract.cpp tests/allocation_failure.cpp
     src/reconstructed/map_manager.cpp src/reconstructed/map_copy.cpp
     src/reconstructed/map_containers.cpp)
 target_include_directories(kinoko_map_manager_contract PRIVATE include)
 target_compile_options(kinoko_map_manager_contract PRIVATE /O2 /fp:strict)
-add_test(NAME map_manager_contract COMMAND kinoko_map_manager_contract)
+add_asset_free_test(map_manager_contract kinoko_map_manager_contract)
 
 add_executable(kinoko_actor_state_contract tests/actor_state_contract.cpp src/squirrel/actor_state.cpp)
 target_include_directories(kinoko_actor_state_contract PRIVATE include)

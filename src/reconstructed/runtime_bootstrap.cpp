@@ -10,6 +10,8 @@
 #include "kinoko/renderer.h"
 #include "kinoko/stage_cleanup.h"
 #include "kinoko/legacy_memory.hpp"
+#include <array>
+#include <new>
 extern "C" {
 void kinoko_trace(const char*);
 void kinoko_trace_i32(const char*, int32_t);
@@ -18,21 +20,36 @@ void kinoko_trace_i32(const char*, int32_t);
 // entry constructs them explicitly before opening the three archives. The
 // borrowed identities remain in the legacy host's global storage.
 extern "C" int32_t kinoko_runtime_initialize_objects(const KinokoRuntimeBootSymbols* symbols) {
-    static bool initialized = false;
+    static bool platform_ready = false;
+    static size_t registered = 0;
     static bool map_constructed = false;
+    static bool initialized = false;
     if (initialized) return 1;
     if (!symbols || !symbols->map || !symbols->actors || !symbols->render_layer_owner_slot) return 0;
-    // Retrying the actor allocation must not register process cleanup twice.
-    if (!map_constructed) {
+    // A failed allocation can be retried. Never reconstruct the graphics lock
+    // or register a second cleanup for an owner that is already live.
+    if (!platform_ready) {
         kinoko_graphics_initialize_runtime();
         kinoko_renderer_construct(symbols->renderer_methods);
         kinoko_initialize_texture_cache();
         kinoko_archive_initialize();
-        kinoko_register_stage_list_cleanup();
-        kinoko_register_render_queue_cleanup();
-        kinoko_register_sound_tree_cleanup();
+        platform_ready = true;
+    }
+    static constexpr auto cleanups = std::array{
+        kinoko_register_stage_list_cleanup, kinoko_register_render_queue_cleanup,
+        kinoko_register_sound_tree_cleanup
+    };
+    while (registered < cleanups.size()) {
+        if (cleanups[registered]() != 0) return 0;
+        ++registered;
+    }
+    if (!map_constructed) {
         kinoko_application_construct();
-        kinoko_frame_timer_initialize();
+        try {
+            kinoko_frame_timer_initialize();
+        } catch (const std::bad_alloc&) {
+            return 0;
+        }
         if (!kinoko_map_manager_construct(symbols->map)) {
             kinoko_trace("map-manager:init-failed");
             return 0;

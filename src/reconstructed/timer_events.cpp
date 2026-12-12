@@ -66,8 +66,16 @@ extern "C" HANDLE kinoko_frame_timer_register(void) {
     if (!timer.initialized || !timer.thread) return nullptr;
     Lock lock;
     // 412BA6 inserts a null node before creating its auto-reset event.
-    timer.events.push_back(nullptr);
+    try {
+        timer.events.push_back(nullptr);
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
     timer.events.back() = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+    if (!timer.events.back()) {
+        timer.events.pop_back();
+        return nullptr;
+    }
     return timer.events.back();
 }
 extern "C" int32_t kinoko_frame_timer_unregister(HANDLE event) {

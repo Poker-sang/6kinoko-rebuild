@@ -4,6 +4,7 @@
 #include "kinoko/actor_pool_dispatch.hpp"
 #include "kinoko/actor_priority.h"
 #include "kinoko/native_buffer.h"
+#include "allocation_failure.hpp"
 #include <array>
 #include <new>
 #include <vector>
@@ -89,13 +90,18 @@ int32_t kinoko_actor_render_host(KinokoActor *actor,KinokoCamera *) {
 }
 }
 int main() {
+    using kinoko::test::allocations_before_failure;
     fail_owners = true;
     CHECK(!kinoko_actor_manager_construct(receiver()) && !manager.pool && !rollbacks && !layer_count);
     fail_owners = false;
     fail_pool = true;
     CHECK(!kinoko_actor_manager_construct(receiver()) && rollbacks == 1 && !layer_count);
     fail_pool = false;
-    CHECK(!kinoko_actor_manager_construct(receiver()) && rollbacks == 2 && layer_count == 2);
+    // First C++ allocation after the host pool is the real animation index.
+    allocations_before_failure = 0;
+    CHECK(!kinoko_actor_manager_construct(receiver()) && rollbacks == 2 && !layer_count);
+    CHECK(allocations_before_failure == -1 && !manager.pool && !manager.owner_list);
+    CHECK(!kinoko_actor_manager_construct(receiver()) && rollbacks == 3 && layer_count == 2);
     CHECK(!manager.pool && !manager.owner_list && !manager.render_layers[0]);
 
     // Native thiscall dispatch must remain real virtual dispatch, including
