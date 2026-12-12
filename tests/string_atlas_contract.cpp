@@ -29,16 +29,16 @@ void kinoko_string_font_upload(Renderer*,int32_t,const char* character,int32_t x
         *character=='D',512-x,512-y);
     *w=extent.width; *h=extent.height;
 }
-uint32_t kinoko_string_atlas_size(KinokoStringLayout* value) {
+uint32_t kinoko_string_atlas_size(KinokoStringLayout*) {
     return static_cast<uint32_t>(pages.size());
 }
-void* kinoko_string_atlas_at(KinokoStringLayout* value,uint32_t i) {
+void* kinoko_string_atlas_at(KinokoStringLayout*,uint32_t i) {
     return &pages.at(i);
 }
-void* kinoko_string_append_atlas(KinokoStringLayout* value) {
+void* kinoko_string_append_atlas(KinokoStringLayout*) {
     return &pages.emplace_back();
 }
-void* kinoko_string_append_glyph(KinokoStringLayout* value) {
+void* kinoko_string_append_glyph(KinokoStringLayout*) {
     return &glyphs.emplace_back();
 }
 }
@@ -69,5 +69,18 @@ int main() {
     const auto short_column=kinoko::text::atlas_glyph_extent(18,16,true,32,16);
     require(!short_row.width && !short_row.height && !short_column.width && !short_column.height,
         "the outline may not extend beyond the mapped texture region");
+    text.cursor_x = 63;
+    require(kinoko_string_add_character(layout, "\t") && text.cursor_x == 64 &&
+            kinoko_string_add_character(layout, "\t") && text.cursor_x == 128,
+        "tabs advance to the next stop even at a column boundary");
+    for (int32_t height : {0, -1, INT32_MAX}) {
+        text.font_height = height;
+        require(!kinoko_string_add_character(layout, "\t") && text.cursor_x == 128,
+            "an invalid tab interval leaves the cursor unchanged");
+    }
+    text.font_height = 16;
+    text.cursor_x = INT32_MAX - 1;
+    require(!kinoko_string_add_character(layout, "\t") && text.cursor_x == INT32_MAX - 1,
+        "a tab past the last representable column cannot wrap the cursor");
     return 0;
 }

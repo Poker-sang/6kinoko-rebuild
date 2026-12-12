@@ -1,23 +1,13 @@
-#include "kinoko/map_layout_records.hpp"
-#include "kinoko/renderer.h"
-#include "kinoko/act_layout_render.hpp"
-#include "kinoko/graphics_device.h"
-#include "kinoko/quad_render.h"
+#include "kinoko/quad_records.hpp"
 #include "kinoko/string_layout.h"
 #include "kinoko/string_font.h"
 #include "kinoko/act_layout_records.hpp"
 #include "kinoko/string_atlas_records.hpp"
-#include "kinoko/legacy_memory.hpp"
-#include "kinoko/legacy_string.hpp"
 #include "kinoko/texture_store.h"
-#include <windows.h>
-#include <d3d9.h>
 #include <algorithm>
-#include <cstring>
+#include <array>
+
 namespace {
-using kinoko::legacy::field;
-using kinoko::legacy::pointer;
-using kinoko::legacy::StringView;
 using LayoutRecord=kinoko::act::StringLayoutRecord;
 using GlyphRecord=kinoko::act::StringGlyphRecord;
 using AtlasRecord=kinoko::text::AtlasLifecycle;
@@ -71,8 +61,12 @@ extern "C" int32_t kinoko_string_add_character(KinokoStringLayout* layout,const 
     int32_t cursor=text.get(&LayoutRecord::cursor_x);
     const auto font_height=text.get(&LayoutRecord::font_height);
     if(*character=='\t') {
-        const int32_t tab=4*font_height;
-        text.set(&LayoutRecord::cursor_x,cursor+tab-cursor%tab);
+        // Serialized layouts bypass the script setter's font height clamp.
+        if (font_height <= 0) return 0;
+        const int64_t tab = 4LL * font_height;
+        const auto next = cursor - cursor % tab + tab;
+        if (next > INT32_MAX) return 0;
+        text.set(&LayoutRecord::cursor_x, static_cast<int32_t>(next));
         return 1;
     }
     if(*character=='\n') {
