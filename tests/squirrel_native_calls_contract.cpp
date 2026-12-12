@@ -1,6 +1,10 @@
 #include "kinoko/squirrel_native_calls.h"
+#include "kinoko/csv_bridge.h"
+#include "kinoko/game_script_api.h"
+#include "kinoko/savedata.h"
 #include "squirrel_bridge_test_support.hpp"
 #include <climits>
+#include <type_traits>
 
 extern "C" {
 char kinoko_sqrat_trace_enabled = 0;
@@ -9,9 +13,7 @@ void kinoko_trace_i32(const char*, int32_t) {}
 }
 namespace {
 using namespace bridge_test;
-using kinoko::script::ObjectStorage;
 using kinoko::script::data_bits;
-using kinoko::script::borrowed_value;
 using Export = SQFUNCTION;
 SQFUNCTION entry(Export fn) { return reinterpret_cast<SQFUNCTION>(fn); }
 int native_calls = 0, consumed = 0, released = 0, property_value = 0;
@@ -44,24 +46,37 @@ int32_t __fastcall draw_method(Native* self, void*, int32_t x, int32_t y,
     ++native_calls; return 1234;
 }
 SQInteger release_userdata(SQUserPointer, SQInteger) { ++released; return 0; }
-void consume(ObjectStorage object) {
+void consume(KinokoOwnedObjectWords object, SQInteger slot) {
     require(object.vtable == kinoko_squirrel_object_vtable(), "by-value vtable");
-    require(object.value._type == OT_USERDATA, "by-value object tag");
+    HSQOBJECT value{};
+    require(SQ_SUCCEEDED(sq_getstackobj(active_vm, slot, &value)) && value._type == OT_USERDATA &&
+            object.type == static_cast<int32_t>(value._type) && object.value == data_bits(value),
+            "transferred object matches its argument slot");
     // A single external handle was transferred to this native callee. No caller
     // destructor may consume it a second time; stack ownership is independent.
-    require(sq_release(active_vm, &object.value) == SQTrue, "callee consumes transferred last external handle");
+    require(sq_release(active_vm, &value) == SQTrue, "callee consumes transferred last external handle");
     ++consumed;
 }
-int32_t __cdecl pair_id(int32_t id, ObjectStorage closure, ObjectStorage environment) {
-    require(id == 42, "callback integer id"); consume(closure); consume(environment); return 0;
+int32_t __cdecl pair_id(int32_t id, KinokoOwnedObjectWords closure, KinokoOwnedObjectWords environment) {
+    require(id == 42, "callback integer id");
+    consume(closure, 3);
+    consume(environment, 4);
+    return 0;
 }
-int32_t __cdecl pair_name(int32_t text, ObjectStorage closure, ObjectStorage environment) {
-    require(std::string(pointer<char>(text)) == "pair", "callback name");
-    consume(closure); consume(environment); return 0;
+int32_t __cdecl pair_name(const char* text, KinokoOwnedObjectWords closure, KinokoOwnedObjectWords environment) {
+    require(std::string(text) == "pair", "callback name");
+    consume(closure, 3);
+    consume(environment, 4);
+    return 0;
 }
-int32_t __cdecl one_name(const char* text, ObjectStorage environment) {
-    require(std::string(text) == "one", "one-object callback name"); consume(environment); return 0;
+int32_t __cdecl one_name(const char* text, KinokoOwnedObjectWords environment) {
+    require(std::string(text) == "one", "one-object callback name");
+    consume(environment, 3);
+    return 0;
 }
+static_assert(std::is_same_v<decltype(&pair_id), decltype(&kinoko_script_set_init)>);
+static_assert(std::is_same_v<decltype(&pair_name), decltype(&kinoko_script_create_event)>);
+static_assert(std::is_same_v<decltype(&one_name), decltype(&kinoko_script_create_map_actors)>);
 int32_t __cdecl constant() { ++native_calls; return -971; }
 void __cdecl optional_name(const char* name) { require(std::string(name) == "optional", "optional string"); ++native_calls; }
 void __cdecl optional_two(int32_t a, int32_t b) { require(a == -5 && b == 13, "optional two integer order"); ++native_calls; }
@@ -69,13 +84,14 @@ int32_t __cdecl bool_name(int32_t text) {
     require(std::string(pointer<char>(text)) == "loaded", "single string callback value");
     ++native_calls; return 0x100;
 }
-int32_t __cdecl string_object(int32_t text, int32_t vtable, int32_t type, int32_t data) {
-    require(std::string(pointer<char>(text)) == "table", "string/object callback value");
-    ObjectStorage object{reinterpret_cast<const void*>(static_cast<uintptr_t>(vtable)), borrowed_value(type, data)};
-    require(object.vtable == kinoko_squirrel_object_vtable(), "string/object wrapper vtable");
-    require(sq_release(active_vm, &object.value) == SQTrue, "string/object callee consumes external handle");
-    ++consumed; return 1;
+int32_t __cdecl string_object(const char* text, const void* vtable, int32_t type, int32_t data) {
+    require(std::string(text) == "table", "string/object callback value");
+    consume({vtable, type, data}, -1);
+    return 0x100;
 }
+static_assert(std::is_same_v<decltype(&string_object), decltype(&kinoko_script_read_csv)>);
+static_assert(std::is_same_v<decltype(&string_object), decltype(&kinoko_savedata_load_file_entry)>);
+static_assert(std::is_same_v<decltype(&string_object), decltype(&kinoko_savedata_save_file_entry)>);
 void __cdecl play_four(int32_t text, int32_t a, int32_t b, int32_t truth) {
     require(std::string(pointer<char>(text)) == "bgm" && a == 2 && b == 3 && truth == 1, "four argument callback");
     ++native_calls;
@@ -156,14 +172,14 @@ void ownership(HSQUIRRELVM vm) {
         push_owned_userdata(vm);
         if (fn != kinoko_native_string_object_callback) push_owned_userdata(vm);
         const auto arguments=fn == kinoko_native_string_object_callback ? 3 : 4;
-        require(SQ_SUCCEEDED(kinoko_sq_call((SQVM*)(uintptr_t)(address(vm)), arguments, SQFalse, SQTrue)),"by-value real native callback");
+        require(SQ_SUCCEEDED(kinoko_sq_call(vm, arguments, SQFalse, SQTrue)), "by-value real native callback");
         top(vm,base+1,"sq_call retains native closure"); sq_pop(vm,1);
     }
     require(consumed == saved_consumed+5 && released == saved_released+5,"exactly once external consumption and internal final release");
-    // Missing string must not transfer any handles or call the target.
+    // A non-integer ID must not transfer any handles or call the target.
     captured_closure(vm,kinoko_native_integer_pair_entry,address(reinterpret_cast<void*>(pair_id)));
     sq_pushroottable(vm); sq_pushfloat(vm,42); push_owned_userdata(vm); push_owned_userdata(vm);
-    require(SQ_FAILED(kinoko_sq_call((SQVM*)(uintptr_t)(address(vm)), 4, SQFalse, SQFalse)),"wrong id rejected");
+    require(SQ_FAILED(kinoko_sq_call(vm, 4, SQFalse, SQFalse)), "wrong id rejected");
     sq_pop(vm,1);
     require(consumed == saved_consumed+5 && released == saved_released+7,"failure does not create/leak external handles");
 }
@@ -230,16 +246,20 @@ void migrated_adapters(HSQUIRRELVM vm) {
 
     sq_settop(vm, base); sq_pushstring(vm, "table", -1); push_owned_userdata(vm);
     const auto consumed_before = consumed, released_before = released;
-    require(kinoko_native_string_object_entry((void*)(uintptr_t)((void*)(uintptr_t)(address(reinterpret_cast<void*>(string_object)))), (struct SQVM*)(uintptr_t)((struct SQVM*)(uintptr_t)(address(vm))), base + 1) == 1,
+    require(kinoko_native_string_object_entry(reinterpret_cast<void*>(string_object), vm, base + 1) == 1,
         "string/object adapter return count");
+    boolean = SQTrue;
+    require(SQ_SUCCEEDED(sq_getbool(vm, -1, &boolean)) && boolean == SQFalse,
+        "string/object adapter uses the low byte of the result");
     require(consumed == consumed_before + 1, "string/object callback consumes one external handle");
     sq_settop(vm, base); sq_collectgarbage(vm);
     require(released == released_before + 1, "string/object stack ownership releases exactly once");
 
     sq_pushstring(vm, "table", -1); push_owned_userdata(vm);
-    require(kinoko_native_string_object_entry((void*)(uintptr_t)((void*)(uintptr_t)(0)), (struct SQVM*)(uintptr_t)((struct SQVM*)(uintptr_t)(address(vm))), base + 1) == 0, "null string/object callback");
+    require(kinoko_native_string_object_entry(nullptr, vm, base + 1) == 0, "null string/object callback");
+    top(vm, base + 2, "null callback leaves the arguments unchanged");
     sq_settop(vm, base); sq_collectgarbage(vm);
-    require(released == released_before + 2, "null callback balances temporary external handle");
+    require(consumed == consumed_before + 1 && released == released_before + 2, "null callback transfers no handle");
 
     sq_pushstring(vm, "bgm", -1); sq_pushinteger(vm, 2); sq_pushinteger(vm, 3); sq_pushstring(vm, "truthy", -1);
     require(kinoko_native_string_two_integer_truth_entry((void*)(uintptr_t)((void*)(uintptr_t)(address(reinterpret_cast<void*>(play_four)))), (struct SQVM*)(uintptr_t)((struct SQVM*)(uintptr_t)(address(vm))), base + 1) == 0,
@@ -268,7 +288,7 @@ void invalid_and_optional(HSQUIRRELVM vm) {
     }
     const auto transfers_before = consumed;
     sq_pushstring(vm,"pair",-1); push_owned_userdata(vm); push_owned_userdata(vm);
-    require(kinoko_native_string_pair_callback_entry((void*)(uintptr_t)((void*)(uintptr_t)(address(reinterpret_cast<void*>(pair_name)))), (struct SQVM*)(uintptr_t)((struct SQVM*)(uintptr_t)(address(vm))), -3)<0,
+    require(kinoko_native_string_pair_callback_entry(reinterpret_cast<void*>(pair_name), vm, -3) < 0,
         "pair conversion preserves positive-index-only rule");
     require(consumed==transfers_before,"negative pair indices transfer no references");
     sq_settop(vm,base);

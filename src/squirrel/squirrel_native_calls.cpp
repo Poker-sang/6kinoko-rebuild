@@ -1,4 +1,6 @@
 #include "kinoko/squirrel_native_calls.h"
+#include "kinoko/csv_bridge.h"
+#include "kinoko/game_script_api.h"
 #include "kinoko/squirrel_host_object.hpp"
 #include "kinoko/squirrel_host_compat.h"
 #include "kinoko/squirrel_source_runtime.h"
@@ -70,17 +72,17 @@ void* target(HSQUIRRELVM vm) { return word(capture(vm, true)); }
 
 // These POD records are passed by value in the original Win32 ABI. The callee
 // CONSUMES their external handles, so they must not have an RAII destructor.
-ObjectStorage transfer(HSQUIRRELVM vm, HSQOBJECT value) {
+KinokoOwnedObjectWords transfer(HSQUIRRELVM vm, HSQOBJECT value) {
     sq_addref(vm, &value);
-    return {kinoko_squirrel_object_vtable(), value};
+    return {kinoko_squirrel_object_vtable(), static_cast<int32_t>(value._type), data_bits(value)};
 }
-template<class First>
-int32_t call_pair(HSQUIRRELVM vm, void* callback, First first,
+template<class Callback, class First>
+int32_t call_pair(HSQUIRRELVM vm, Callback callback, First first,
                  HSQOBJECT closure, HSQOBJECT environment) {
     // Match construction order as well as stack argument order.
     const auto environment_argument = transfer(vm, environment);
     const auto closure_argument = transfer(vm, closure);
-    reinterpret_cast<int32_t (__cdecl *)(First, ObjectStorage, ObjectStorage)>(callback)(first, closure_argument, environment_argument);
+    callback(first, closure_argument, environment_argument);
     return 0;
 }
 void kinoko_native_capture_receiver(HSQUIRRELVM vm, void** pair);
@@ -268,7 +270,8 @@ int32_t kinoko_native_invoke_string_pair_callback(void* callback, HSQUIRRELVM ma
         SQ_FAILED(sq_getstring(vm,index,&name)) ||
         !pair_argument(vm,static_cast<int64_t>(index)+1,closure) ||
         !pair_argument(vm,static_cast<int64_t>(index)+2,environment)) return error(vm,argument_error);
-    return call_pair(vm,callback,name,closure,environment);
+    return call_pair(vm, reinterpret_cast<decltype(&kinoko_script_create_event)>(callback),
+                     name, closure, environment);
 }
 } // namespace
 extern "C" int32_t kinoko_native_string_pair_callback_entry(void* callback, SQVM* id, int32_t index) {
@@ -281,7 +284,8 @@ int32_t kinoko_native_invoke_integer_pair_callback(HSQUIRRELVM machine) {
     SQInteger key=0; HSQOBJECT closure{},environment{};
     if (!callback || !strict_type(vm,2,OT_INTEGER) || SQ_FAILED(sq_getinteger(vm,2,&key)) ||
         !pair_argument(vm,3,closure) || !pair_argument(vm,4,environment)) return error(vm,argument_error);
-    return call_pair(vm,callback,key,closure,environment);
+    return call_pair(vm, reinterpret_cast<decltype(&kinoko_script_set_init)>(callback),
+                     key, closure, environment);
 }
 } // namespace
 extern "C" int32_t kinoko_native_integer_pair_entry(SQVM* id) {
@@ -293,8 +297,8 @@ int32_t kinoko_native_invoke_string_object_callback(HSQUIRRELVM machine) {
     const SQChar* name=nullptr; HSQOBJECT environment{};
     if (!callback || !strict_type(vm,2,OT_STRING) || SQ_FAILED(sq_getstring(vm,2,&name)) ||
         !pair_argument(vm,3,environment)) return error(vm,argument_error);
-    using Function=int32_t (__cdecl *)(const SQChar*,ObjectStorage);
-    reinterpret_cast<Function>(callback)(name,transfer(vm,environment));
+    auto create = reinterpret_cast<decltype(&kinoko_script_create_map_actors)>(callback);
+    create(name, transfer(vm, environment));
     return 0;
 }
 } // namespace
@@ -355,18 +359,13 @@ int32_t kinoko_native_string_object(void* callback, HSQUIRRELVM vm, int32_t inde
     HSQOBJECT object{};
     if (!pair_argument(vm, static_cast<int64_t>(index) + 1, object))
         return error(vm, argument_error);
-    auto argument = transfer(vm, object); // The callback consumes this reference.
     const SQChar *value = nullptr;
-    if (SQ_FAILED(sq_getstring(vm, index, &value))) {
-        sq_release(vm, &argument.value);
-        return error(vm, conversion_error);
-    }
-    if (!callback) {
-        sq_release(vm, &argument.value);
-        return 0;
-    }
-    using Callback = int32_t (__cdecl *)(const SQChar *, ObjectStorage);
-    const auto result = reinterpret_cast<Callback>(callback)(value, argument);
+    if (SQ_FAILED(sq_getstring(vm, index, &value))) return error(vm, conversion_error);
+    if (!callback) return 0;
+    // CSV and savedata entries take the three object words as separate arguments.
+    auto invoke = reinterpret_cast<decltype(&kinoko_script_read_csv)>(callback);
+    const auto argument = transfer(vm, object);
+    const auto result = invoke(value, argument.vtable, argument.type, argument.value);
     sq_pushbool(vm, static_cast<unsigned char>(result) != 0);
     return 1;
 }
