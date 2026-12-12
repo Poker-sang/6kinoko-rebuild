@@ -1,6 +1,7 @@
 """Record the default Windows playback device using PyAudioWPatch WASAPI."""
 
 import argparse
+import math
 from pathlib import Path
 import sys
 import subprocess
@@ -15,6 +16,8 @@ def main():
     parser.add_argument("--module-dir", type=Path)
     parser.add_argument("--executable", type=Path)
     args = parser.parse_args()
+    if not math.isfinite(args.seconds) or args.seconds <= 0:
+        parser.error("--seconds must be finite and positive")
     if args.module_dir:
         sys.path.insert(0, str(args.module_dir.resolve()))
     import pyaudiowpatch as audio
@@ -23,7 +26,7 @@ def main():
         device = client.get_default_wasapi_loopback()
         rate = int(device["defaultSampleRate"])
         channels = device["maxInputChannels"]
-        with wave.open(str(args.output), "wb") as output:
+        with args.output.open("xb") as file, wave.open(file, "wb") as output:
             output.setnchannels(channels)
             output.setsampwidth(client.get_sample_size(audio.paInt16))
             output.setframerate(rate)

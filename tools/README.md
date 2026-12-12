@@ -75,6 +75,8 @@ runtime-builds/<run-dir>/tools/kinoko_dump_inspect.exe capture.dmp runtime-build
 `inspect_cv4.py` decodes the extracted Squirrel 2.2.2 closure stream for
 inspection. `ida_query.ps1` queries an existing IDA MCP database.
 `capture_loopback.py` records Windows playback audio through PyAudioWPatch.
+Use fresh output paths for audio, screenshots, recordings and process dumps.
+These tools refuse to overwrite existing files.
 These scripts are development tools and are not bundled into the game.
 `x64dbg_query.py` accesses debugger tools that are exposed only while a target
 is loaded, using the configured local MCP connection without displaying secrets.

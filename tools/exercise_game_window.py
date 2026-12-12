@@ -98,6 +98,11 @@ def main():
     args = parser.parse_args()
     if not 0 < args.seconds <= 60:
         parser.error("--seconds must be within (0, 60]")
+    if args.capture and args.record and args.capture.resolve() == args.record.resolve():
+        parser.error("--capture and --record require different output paths")
+    for path in (args.capture, args.record):
+        if path and path.exists():
+            parser.error(f"Output already exists: {path}")
     if args.executable:
         launcher = Path(__file__).with_name("run_staged.ps1")
         launch = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
@@ -119,7 +124,7 @@ def main():
     user32.SetForegroundWindow(hwnd)
     time.sleep(0.3)
     print(json.dumps({"pid": args.pid, "hwnd": hwnd, "foreground": user32.GetForegroundWindow()}), flush=True)
-    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "gdigrab",
+    command = ["ffmpeg", "-n", "-hide_banner", "-loglevel", "error", "-f", "gdigrab",
                "-draw_mouse", "0", "-framerate", "60", "-i", f"hwnd={hwnd}"]
     recorder = None
     if args.record:
