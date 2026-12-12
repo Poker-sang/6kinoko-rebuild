@@ -40,19 +40,22 @@ extern "C" KinokoActor *kinoko_actor_owner_list_acquire(KinokoActorManager *mana
     }
     return actor;
 }
-// 463580: release payload references first, then destroy the list nodes.
 extern "C" void kinoko_actor_owner_list_clear(KinokoActorManager *manager) {
-    auto& list = owners(manager);
-    for (auto actor : list) {
+    if (!manager) return;
+    const auto owner = view(manager);
+    while (auto* list = static_cast<Owners*>(owner.get(&ManagerPrefix::owner_list))) {
+        if (list->empty()) break;
+        // A retirement hook may clear the remaining owners recursively.
+        auto* actor = list->front();
+        list->pop_front();
         const ActorView state(actor);
-        const auto references=state.get(&ActorRecord::owner_references)-1;
-        state.set(&ActorRecord::owner_references,references);
+        const auto references = state.get(&ActorRecord::owner_references) - 1;
+        state.set(&ActorRecord::owner_references, references);
         if (!references) {
-            const auto pool = view(manager).get(&ManagerPrefix::pool);
-            pool_methods(pool).retire(pool,state.get(&ActorRecord::pool_handle));
+            auto* pool = owner.get(&ManagerPrefix::pool);
+            pool_methods(pool).retire(pool, state.get(&ActorRecord::pool_handle));
         }
     }
-    list.clear();
 }
 // 46A9C0/46AAE0: base ownership destruction, not derived animation cleanup.
 extern "C" KinokoActorManager* __fastcall kinoko_method_actor_owner_delete(KinokoActorManager* manager_address, void*, unsigned char flags) {

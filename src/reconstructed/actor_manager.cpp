@@ -128,23 +128,22 @@ extern "C" int32_t kinoko_actor_manager_reindex(KinokoActorManager *manager,Kino
 }
 
 extern "C" void *kinoko_actor_manager_clear_actors(KinokoActorManager *manager) {
+    if (!manager) return nullptr;
     const ManagerView state(manager);
-    auto *index=state.bytes(&ManagerPrefix::actors);
-    auto *sentinel=state.get(&ManagerPrefix::actors).head;
-    if (!sentinel) return nullptr;
-    for (auto *entry=kinoko_actor_priority_first(index);entry!=sentinel;) {
-        if (auto *actor=kinoko_actor_priority_value(entry)) {
-            const ActorView view(actor);
-            view.set(&ActorRecord::priority_entry, static_cast<void*>(nullptr));
-            const auto references=view.get(&ActorRecord::owner_references)-1;
-            view.set(&ActorRecord::owner_references,references);
-            if (!references) retire(state,view);
-        }
-        // 463761 advances after retirement: release hooks can insert successors.
-        entry=kinoko_actor_priority_next(index,entry);
+    auto* index = state.bytes(&ManagerPrefix::actors);
+    for (;;) {
+        auto* entry = kinoko_actor_priority_first(index);
+        if (entry == state.get(&ManagerPrefix::actors).head) return entry;
+        auto* actor = kinoko_actor_priority_value(entry);
+        // A nested reset must see only the actors still owned by the index.
+        kinoko_actor_priority_erase(index, entry);
+        if (!actor) continue;
+        const ActorView view(actor);
+        view.set(&ActorRecord::priority_entry, static_cast<void*>(nullptr));
+        const auto references = view.get(&ActorRecord::owner_references) - 1;
+        view.set(&ActorRecord::owner_references, references);
+        if (!references) retire(state, view);
     }
-    kinoko_priority_clear(index);
-    return sentinel;
 }
 
 extern "C" void *kinoko_actor_manager_reset(KinokoActorManager *manager) {
@@ -156,57 +155,81 @@ extern "C" void *kinoko_actor_manager_reset(KinokoActorManager *manager) {
     return result;
 }
 
-extern "C" int32_t kinoko_actor_manager_refresh(KinokoActorManager *manager) {
-    if (!manager) return 0;
-    const ManagerView state(manager);
-    if (!state.get(&ManagerPrefix::cleanup_pending)) return state.get(&ManagerPrefix::iteration_count);
-    const auto tree = state.get(&ManagerPrefix::actors);
-    // Keep the ranges dirty on empty or failed refresh. A previous attempt
-    // may have grown only one of the two independently owned buffers.
-    state.set(&ManagerPrefix::iteration_count, int32_t{0});
+namespace {
+bool reserve_iteration(const ManagerView& state, int32_t count) {
+    // A previous attempt may have grown only one of the two buffers.
     constexpr int32_t slot_bytes = sizeof(KinokoActor*);
-    if (tree.count <= 0 || tree.count > INT32_MAX / (2 * slot_bytes)) return 0;
-    const auto required = static_cast<uint32_t>(tree.count * slot_bytes);
+    if (count <= 0 || count > INT32_MAX / (2 * slot_bytes)) return false;
+    const auto required = static_cast<uint32_t>(count * slot_bytes);
     for (auto member : {&ManagerPrefix::iteration, &ManagerPrefix::callback_candidates}) {
         const auto buffer = state.get(member);
         const auto begin = reinterpret_cast<uintptr_t>(buffer.begin);
         const auto end = reinterpret_cast<uintptr_t>(buffer.end);
         if (begin && end >= begin && end - begin >= required) continue;
-        if (!kinoko_native_buffer_resize(state.bytes(member), required * 2)) return 0;
+        if (!kinoko_native_buffer_resize(state.bytes(member), required * 2)) return false;
     }
-    state.set(&ManagerPrefix::iteration_count, tree.count);
-    auto **actors=state.get(&ManagerPrefix::iteration).begin;
-    auto *index=state.bytes(&ManagerPrefix::actors);
-    auto *sentinel=tree.head;
-    int32_t count=0,back=0,middle=0,front=0;
-    for (auto *entry=kinoko_actor_priority_first(index);entry!=sentinel;) {
-        auto *actor=kinoko_actor_priority_value(entry);
-        const ActorView view(actor);
-        // 463DAA exposes the pending actor in the output slot during destruction.
-        actors[count]=actor;
-        if (view.get(&ActorRecord::release_pending)) {
-            entry = kinoko_actor_priority_erase_next(index, entry);
-            view.set(&ActorRecord::priority_entry, static_cast<void*>(nullptr));
-            retire(state,view); // deferred release does not decrement refcount
-            state.set(&ManagerPrefix::iteration_count,state.get(&ManagerPrefix::iteration_count)-1);
-        } else {
+    return true;
+}
+}
+
+extern "C" int32_t kinoko_actor_manager_refresh(KinokoActorManager *manager) {
+    if (!manager) return 0;
+    const ManagerView state(manager);
+    if (!state.get(&ManagerPrefix::cleanup_pending)) return state.get(&ManagerPrefix::iteration_count);
+    auto* index = state.bytes(&ManagerPrefix::actors);
+    for (;;) {
+        const auto tree = state.get(&ManagerPrefix::actors);
+        state.set(&ManagerPrefix::iteration_count, int32_t{0});
+        if (!tree.head || !reserve_iteration(state, tree.count)) return 0;
+
+        auto** actors = state.get(&ManagerPrefix::iteration).begin;
+        int32_t remaining = tree.count;
+        state.set(&ManagerPrefix::iteration_count, remaining);
+        int32_t count = 0, back = 0, middle = 0, front = 0;
+        bool restart = false;
+        for (auto* entry = kinoko_actor_priority_first(index); entry != tree.head;) {
+            auto* actor = kinoko_actor_priority_value(entry);
+            const ActorView view(actor);
+            // The hook observes the pending actor and the count before retirement.
+            actors[count] = actor;
+            if (view.get(&ActorRecord::release_pending)) {
+                entry = kinoko_actor_priority_erase_next(index, entry);
+                view.set(&ActorRecord::priority_entry, static_cast<void*>(nullptr));
+                const auto revision = priority_revision(index);
+                retire(state, view); // Deferred release leaves owner references unchanged.
+                if (state.get(&ManagerPrefix::actors).head != tree.head ||
+                    priority_revision(index) != revision ||
+                    state.get(&ManagerPrefix::iteration_count) != remaining ||
+                    state.get(&ManagerPrefix::iteration).begin != actors) {
+                    // The successor, the output buffer or the order may have changed.
+                    restart = true;
+                    break;
+                }
+                state.set(&ManagerPrefix::iteration_count, --remaining);
+                continue;
+            }
             ++count;
-            const auto priority=view.get(&ActorRecord::priority);
-            back+=priority==-1;
-            middle+=priority<0xffff;
-            front+=priority<0x10000;
-            entry=kinoko_actor_priority_next(index,entry);
+            const auto priority = view.get(&ActorRecord::priority);
+            back += priority == -1;
+            middle += priority < 0xffff;
+            front += priority < 0x10000;
+            entry = kinoko_actor_priority_next(index, entry);
         }
+        if (restart) {
+            state.set(&ManagerPrefix::cleanup_pending, uint8_t{1});
+            continue;
+        }
+        const int32_t limits[]{0, back, middle, front, count};
+        const auto layers = state.get(&ManagerPrefix::render_layers);
+        for (size_t i = 0; i < layers.size(); ++i) {
+            if (!layers[i]) continue;
+            const RecordView<RenderLayerRecord> layer(layers[i]);
+            if (i) layer.set(&RenderLayerRecord::begin, limits[i]);
+            layer.set(&RenderLayerRecord::end, limits[i + 1]);
+        }
+        state.set(&ManagerPrefix::cleanup_pending, uint8_t{0});
+        return count;
     }
-    const int32_t limits[]{0,back,middle,front,state.get(&ManagerPrefix::iteration_count)};
-    const auto layers=state.get(&ManagerPrefix::render_layers);
-    for (size_t i=0;i<layers.size();++i) if (layers[i]) {
-        const RecordView<RenderLayerRecord> layer(layers[i]);
-        if (i) layer.set(&RenderLayerRecord::begin,limits[i]);
-        layer.set(&RenderLayerRecord::end,limits[i+1]);
-    }
-    state.set(&ManagerPrefix::cleanup_pending,uint8_t{0});
-    return state.get(&ManagerPrefix::iteration_count);
 }
 
 extern "C" int32_t kinoko_actor_activate(KinokoActor *actor,KinokoCamera *camera,float extent) {

@@ -9,17 +9,22 @@
 
 namespace {
 struct Entry;
-using Tree = std::multimap<int32_t, std::unique_ptr<Entry>>;
-struct Entry { KinokoActor *actor; Tree::iterator position; };
+using Entries = std::multimap<int32_t, std::unique_ptr<Entry>>;
+struct Entry { KinokoActor *actor; Entries::iterator position; };
+struct Tree {
+    Entries entries;
+    uint64_t revision = 0;
+};
 struct Index { void *policy; Tree *storage; int32_t count; };
 static_assert(sizeof(Index) == sizeof(kinoko::actor::TreeIndex));
 using IndexView = kinoko::native::RecordView<Index>;
 Tree *storage(void *index) { return IndexView(index).get(&Index::storage); }
-void publish_count(void* index, const Tree& items) {
-    IndexView(index).set(&Index::count, static_cast<int32_t>(items.size()));
+void publish_change(void* index, Tree& tree) {
+    ++tree.revision;
+    IndexView(index).set(&Index::count, static_cast<int32_t>(tree.entries.size()));
 }
-void* token(Tree& items, Tree::iterator position) {
-    return position == items.end() ? static_cast<void*>(&items) : position->second.get();
+void* token(Tree& tree, Entries::iterator position) {
+    return position == tree.entries.end() ? static_cast<void*>(&tree) : position->second.get();
 }
 Tree* create_tree(void* index) {
     auto* items = kinoko::legacy::try_new<Tree>();
@@ -32,10 +37,15 @@ Tree* create_tree(void* index) {
 
 extern "C" void kinoko_priority_construct(void* index) { create_tree(index); }
 
+uint64_t kinoko::actor::priority_revision(void* index) noexcept {
+    const auto* tree = storage(index);
+    return tree ? tree->revision : 0;
+}
+
 extern "C" void kinoko_priority_clear(void* index) {
     if (auto* items = storage(index)) {
-        items->clear();
-        publish_count(index, *items);
+        items->entries.clear();
+        publish_change(index, *items);
     }
 }
 
@@ -54,10 +64,11 @@ extern "C" void* kinoko_actor_priority_insert_ordered(void* index, KinokoActor* 
         auto entry = std::make_unique<Entry>();
         entry->actor = actor;
         const auto key = actor ? kinoko::actor::ActorView(actor).get(&kinoko::actor::ActorRecord::priority) : 0;
-        const auto hint = insert_left ? items->lower_bound(key) : items->upper_bound(key);
-        const auto position = items->emplace_hint(hint, key, std::move(entry));
+        auto& entries = items->entries;
+        const auto hint = insert_left ? entries.lower_bound(key) : entries.upper_bound(key);
+        const auto position = entries.emplace_hint(hint, key, std::move(entry));
         position->second->position = position;
-        publish_count(index, *items);
+        publish_change(index, *items);
         return position->second.get();
     } catch (const std::bad_alloc&) {
         return nullptr;
@@ -65,11 +76,12 @@ extern "C" void* kinoko_actor_priority_insert_ordered(void* index, KinokoActor* 
 }
 
 void kinoko::actor::reposition_priority(void* index, void* entry_token, int32_t priority) {
-    auto& items = *storage(index);
+    auto& tree = *storage(index);
     auto* entry = static_cast<Entry*>(entry_token);
-    auto node = items.extract(entry->position);
+    auto node = tree.entries.extract(entry->position);
     node.key() = priority;
-    entry->position = items.insert(items.upper_bound(priority), std::move(node));
+    entry->position = tree.entries.insert(tree.entries.upper_bound(priority), std::move(node));
+    ++tree.revision;
 }
 extern "C" void *kinoko_actor_priority_insert(void *index,KinokoActor *actor) {
     return kinoko_actor_priority_insert_ordered(index,actor,0);
@@ -77,8 +89,8 @@ extern "C" void *kinoko_actor_priority_insert(void *index,KinokoActor *actor) {
 extern "C" void* kinoko_actor_priority_erase_next(void* index, void* entry) {
     auto* items = storage(index);
     if (!items || !entry || entry == items) return nullptr;
-    const auto next = items->erase(static_cast<Entry*>(entry)->position);
-    publish_count(index, *items);
+    const auto next = items->entries.erase(static_cast<Entry*>(entry)->position);
+    publish_change(index, *items);
     return token(*items, next);
 }
 extern "C" void kinoko_actor_priority_erase(void* index, void* entry) {
@@ -86,7 +98,7 @@ extern "C" void kinoko_actor_priority_erase(void* index, void* entry) {
 }
 extern "C" void* kinoko_actor_priority_first(void* index) {
     auto* items = storage(index);
-    return items ? token(*items, items->begin()) : nullptr;
+    return items ? token(*items, items->entries.begin()) : nullptr;
 }
 extern "C" void* kinoko_actor_priority_next(void* index, void* entry) {
     return token(*storage(index), std::next(static_cast<Entry*>(entry)->position));

@@ -7,6 +7,7 @@
 #include "allocation_failure.hpp"
 #include <array>
 #include <new>
+#include <utility>
 #include <vector>
 #include <cstdio>
 #include <cstdlib>
@@ -15,7 +16,8 @@ namespace {
 ManagerPrefix manager{};
 std::array<ActorRecord,6> actors{};
 std::vector<int> steps,motions,renders,retired,phases;
-bool mutate=false, observe_retirement=false, insert_during_clear=false, clear_during_tick=false;
+bool mutate=false, observe_retirement=false, clear_during_tick=false;
+void (*on_retire)() = nullptr;
 std::vector<int> retirement_counts;
 bool initialize_ok=true;
 bool fail_owners = false, fail_pool = false;
@@ -24,6 +26,14 @@ uint32_t next_handle=1;
 KinokoActor *actor_at(size_t i) { return reinterpret_cast<KinokoActor *>(&actors[i]); }
 KinokoActorManager *receiver() { return reinterpret_cast<KinokoActorManager *>(&manager); }
 void require(bool ok) { if (!ok) std::abort(); }
+void add_actor(size_t i, int32_t priority, bool pending = false) {
+    auto& actor = actors.at(i);
+    require(!actor.priority_entry);
+    actor.owner_references = 1;
+    actor.release_pending = pending;
+    actor.priority = priority;
+    require(kinoko_actor_manager_reindex(receiver(), actor_at(i)));
+}
 int32_t __fastcall delete_pool(KinokoActorPool *,void *,unsigned char) { return 0; }
 KinokoActor *__fastcall acquire_pool(KinokoActorPool *,void *,uint32_t *handle) {
     *handle=next_handle; return actor_at(next_handle++-1);
@@ -35,10 +45,7 @@ int32_t __fastcall retire_pool(KinokoActorPool *,void *,uint32_t handle) {
         retirement_counts.push_back(manager.iteration_count);
         require(manager.iteration.begin[3]==actor_at(2));
     }
-    if (insert_during_clear && handle==1) {
-        actors[5].owner_references=1; actors[5].priority=1;
-        require(kinoko_actor_manager_reindex(receiver(),actor_at(5)));
-    }
+    if (on_retire) std::exchange(on_retire, nullptr)();
     return 1;
 }
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"manager line %d: %s\n",__LINE__,#x);return 1; } } while(0)
@@ -177,10 +184,10 @@ int main() {
     CHECK(kinoko_actor_manager_reindex(receiver(),actor_at(0)));
     layers[0].begin=17;
     CHECK(kinoko_actor_manager_refresh(receiver())==1 && layers[0].begin==17);
-    insert_during_clear=true;
+    const auto append = [] { add_actor(5, 1); };
+    on_retire = append;
     const auto before_clear=retired.size();
     kinoko_actor_manager_reset(receiver());
-    insert_during_clear=false;
     CHECK(retired.size()==before_clear+2 && retired.back()==6);
     CHECK(actors[5].owner_references==0 && manager.iteration_count==0);
     initialize_ok=false;
@@ -195,6 +202,56 @@ int main() {
     CHECK(kinoko_actor_manager_update(receiver(),nullptr)==0);
     CHECK((steps==std::vector<int>{0}) && motions.empty() && manager.cleanup_pending);
     clear_during_tick=false;
+
+    // The last retirement can add a new actor after the saved successor was end.
+    add_actor(0, 0, true);
+    on_retire = append;
+    CHECK(kinoko_actor_manager_refresh(receiver()) == 1);
+    CHECK(manager.iteration.begin[0] == actor_at(5) && manager.iteration_count == 1);
+    CHECK(!manager.cleanup_pending && layers[3].end == 1);
+
+    // Two entries reserve four Win32 slots. The hook leaves five live actors.
+    kinoko_native_buffer_destroy(&manager.iteration);
+    kinoko_native_buffer_destroy(&manager.callback_candidates);
+    add_actor(0, 0, true);
+    on_retire = [] {
+        for (int i = 1; i <= 4; ++i) add_actor(i, i + 1);
+    };
+    CHECK(kinoko_actor_manager_refresh(receiver()) == 5 && manager.iteration_count == 5);
+    CHECK(manager.iteration.end - manager.iteration.begin >= 5);
+    CHECK(manager.callback_candidates.end - manager.callback_candidates.begin >= 5);
+    CHECK(manager.iteration.begin[0] == actor_at(5));
+    for (int i = 1; i <= 4; ++i) CHECK(manager.iteration.begin[i] == actor_at(i));
+    kinoko_actor_manager_reset(receiver());
+
+    // Reinsertion moves the successor past its peer without changing count or key.
+    add_actor(0, 0, true);
+    add_actor(3, 10);
+    add_actor(4, 10);
+    on_retire = [] { require(kinoko_actor_manager_reindex(receiver(), actor_at(3))); };
+    CHECK(kinoko_actor_manager_refresh(receiver()) == 2);
+    CHECK(manager.iteration.begin[0] == actor_at(4) && manager.iteration.begin[1] == actor_at(3));
+    CHECK(manager.iteration_count == 2 && layers[1].end == 2 && layers[3].end == 2);
+
+    // Recursive reset drains the remaining entries once, in priority order.
+    const auto reset = [] { kinoko_actor_manager_reset(receiver()); };
+    add_actor(0, 0);
+    retired.clear();
+    on_retire = reset;
+    CHECK(kinoko_actor_manager_reset(receiver()) == manager.actors.head);
+    CHECK((retired == std::vector<int>{1, 5, 4}));
+    CHECK(!actors[0].owner_references && !manager.actors.count && !manager.iteration_count);
+
+    // A reset during refresh erases the saved successor and invalidates the count.
+    add_actor(0, 0, true);
+    add_actor(1, 1);
+    retired.clear();
+    on_retire = reset;
+    CHECK(!kinoko_actor_manager_refresh(receiver()));
+    CHECK((retired == std::vector<int>{1, 2}));
+    CHECK(manager.cleanup_pending && !manager.iteration_count && !manager.actors.count);
+    CHECK(actors[0].owner_references == 1 && !actors[1].owner_references);
+
     CameraBoundsRecord camera{};camera.bounds={0,0,10,10};
     actors[5].world_bounds={74,0,75,1};actors[5].active=0;
     CHECK(kinoko_actor_activate(actor_at(5),reinterpret_cast<KinokoCamera *>(&camera),64));

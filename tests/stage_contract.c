@@ -5908,10 +5908,18 @@ static int test_map_virtual_clone(void) {
 }
 
 static int pool_retire_calls, pool_delete_calls;
+static KinokoActorManager *clear_owners_on_retire;
 static int32_t __fastcall pool_actor_delete_probe(int32_t actor, void *unused, unsigned char flags) {
     (void)unused;
     if (flags & 1) { ++pool_delete_calls; free((void*)(intptr_t)actor); }
-    else ++pool_retire_calls;
+    else {
+        ++pool_retire_calls;
+        if (clear_owners_on_retire) {
+            KinokoActorManager *owner = clear_owners_on_retire;
+            clear_owners_on_retire = NULL;
+            kinoko_actor_owner_list_clear(owner);
+        }
+    }
     return actor;
 }
 static int test_actor_handle_lookup(void) {
@@ -5952,24 +5960,32 @@ static int test_actor_handle_lookup(void) {
 }
 
 static int test_actor_owner_list(void) {
-    int32_t manager[4]={0}, handle=0, probe=PTR(&pool_actor_delete_probe), a, b;
-    int32_t *pool=(int32_t*)calloc(1,80);
-    CHECK(pool);pool_retire_calls=pool_delete_calls=0;
-    CHECK((int32_t)(intptr_t)(kinoko_actor_pool_construct((KinokoActorPool *)(intptr_t)(PTR(pool))))==PTR(pool));
-    manager[0]=PTR(&kinoko_actor_owner_methods_storage);manager[1]=PTR(pool);
-    kinoko_actor_owner_list_construct((KinokoActorManager *)(intptr_t)(PTR(manager)));
-    a=(int32_t)(intptr_t)(kinoko_actor_owner_list_acquire((KinokoActorManager *)(intptr_t)(PTR(manager))));b=(int32_t)(intptr_t)(kinoko_actor_owner_list_acquire((KinokoActorManager *)(intptr_t)(PTR(manager))));
-    CHECK(a && b && kinoko_actor_owner_list_size((KinokoActorManager *)(intptr_t)(PTR(manager)))==2);
-    *(int32_t*)(intptr_t)a=PTR(&probe);*(int32_t*)(intptr_t)b=PTR(&probe);
-    CHECK(*(int32_t*)(intptr_t)(a+8)==1 && *(int32_t*)(intptr_t)(b+8)==1);
-    *(int32_t*)(intptr_t)(b+8)=2;
-    kinoko_actor_owner_list_clear((KinokoActorManager *)(intptr_t)(PTR(manager)));
-    CHECK(kinoko_actor_owner_list_size((KinokoActorManager *)(intptr_t)(PTR(manager)))==0 && pool_retire_calls==1);
-    CHECK(*(int32_t*)(intptr_t)(b+8)==1);
-    CHECK((int32_t)(intptr_t)(kinoko_actor_pool_request((KinokoActorPool *)(intptr_t)(PTR(pool)), (uint32_t *)(intptr_t)(PTR(&handle))))==a);
-    *(int32_t*)(intptr_t)a=PTR(&probe);
-    CHECK(kinoko_call_thiscall1_result(manager,(void*)kinoko_actor_owner_methods_storage.destroy,0)==PTR(manager));
-    CHECK(pool_delete_calls==2 && manager[1]==0 && manager[2]==0);
+    int32_t manager[4] = {0}, probe = PTR(&pool_actor_delete_probe);
+    KinokoActorManager *owner = (KinokoActorManager *)manager;
+    KinokoActorPool *pool = (KinokoActorPool *)calloc(1, KINOKO_ACTOR_POOL_BYTES);
+    uint32_t handle = 0;
+    pool_retire_calls = pool_delete_calls = 0;
+    CHECK(pool && kinoko_actor_pool_construct(pool) == pool);
+    manager[0] = PTR(&kinoko_actor_owner_methods_storage);
+    manager[1] = PTR(pool);
+    kinoko_actor_owner_list_construct(owner);
+    int32_t *first = (int32_t *)kinoko_actor_owner_list_acquire(owner);
+    int32_t *middle = (int32_t *)kinoko_actor_owner_list_acquire(owner);
+    int32_t *last = (int32_t *)kinoko_actor_owner_list_acquire(owner);
+    CHECK(first && middle && last && kinoko_actor_owner_list_size(owner) == 3);
+    first[0] = middle[0] = last[0] = PTR(&probe);
+    CHECK(first[2] == 1 && middle[2] == 1 && last[2] == 1);
+    /* Retiring the middle actor recursively drains the tail. Neither neighbour
+       may lose the reference held outside the list. */
+    first[2] = last[2] = 2;
+    clear_owners_on_retire = owner;
+    kinoko_actor_owner_list_clear(owner);
+    CHECK(!clear_owners_on_retire && kinoko_actor_owner_list_size(owner) == 0);
+    CHECK(pool_retire_calls == 1 && first[2] == 1 && middle[2] == 0 && last[2] == 1);
+    CHECK(kinoko_actor_pool_request(pool, &handle) == (KinokoActor *)middle);
+    middle[0] = PTR(&probe);
+    CHECK(kinoko_call_thiscall1_result(manager, (void*)kinoko_actor_owner_methods_storage.destroy, 0) == PTR(manager));
+    CHECK(pool_delete_calls == 3 && manager[1] == 0 && manager[2] == 0);
     return 0;
 }
 
