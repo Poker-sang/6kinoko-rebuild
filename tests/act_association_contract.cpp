@@ -6,12 +6,11 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
+#include <stdexcept>
 #include <vector>
 
 using namespace kinoko::act;
 using kinoko::legacy::load;
-using kinoko::legacy::address;
 using LayerView = kinoko::native::RecordView<LayerAssociationRecord>;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "association line %d: %s\n", __LINE__, #x); std::abort(); } } while (0)
 static std::vector<KinokoActLayer *> calls;
@@ -41,7 +40,7 @@ struct Layer {
         prefix.resource_id = 70; tail.fill(0xa5);
     }
     KinokoActLayer *get() { return reinterpret_cast<KinokoActLayer *>(this); }
-    ~Layer() { kinoko_act_array_destroy((void*)(uintptr_t)(address(&prefix.children))); }
+    ~Layer() { kinoko_act_array_destroy(&prefix.children); }
 };
 int main() {
     std::array<void *, 7> table{};
@@ -94,8 +93,19 @@ int main() {
         clone_first(10, -1, table.data()), clone_duplicate(10, -1, table.data());
     clone_child.prefix.parent = source_parent.get();
     clone_first.prefix.parent = outside.get();
-    kinoko_act_array_append((void*)(uintptr_t)(address(&clone_child.prefix.children)), (void*)(uintptr_t)(address(source_child.get())));
-    kinoko_act_array_append((void*)(uintptr_t)(address(&clone_child.prefix.children)), (void*)(uintptr_t)(address(outside.get())));
+    KinokoActLayer *borrowed[] = {source_child.get(), outside.get()};
+    DocumentPointerSpan<KinokoActLayer> input{borrowed, borrowed + 2, nullptr};
+    auto &children = clone_child.prefix.children;
+    kinoko_act_array_clone(&children, &input);
+    const auto original = children;
+    input.begin = nullptr;
+    try {
+        kinoko_act_array_clone(&children, &input);
+        CHECK(false);
+    } catch (const std::length_error &) {
+        CHECK(children.begin == original.begin && children.end == original.end);
+        CHECK(children.storage == original.storage);
+    }
     clone_first.prefix.resource_id = 12345;
     clone_first.prefix.resource = reinterpret_cast<KinokoActResource *>(&duplicate_resource);
     KinokoActLayer *clone_slots[] = {clone_child.get(), clone_first.get(), clone_duplicate.get()};
@@ -118,7 +128,8 @@ int main() {
     CHECK(!clone_first.prefix.parent);
     CHECK(clone_child.prefix.children.storage->size() == 2);
     CHECK((*clone_child.prefix.children.storage)[0] == clone_child.get());
-    CHECK((*clone_child.prefix.children.storage)[1] == 0);
+    CHECK((*clone_child.prefix.children.storage)[1] == nullptr);
+    CHECK(borrowed[0] == source_child.get() && borrowed[1] == outside.get());
     for (Layer *entry : {&clone_child, &clone_first, &clone_duplicate})
         for (auto byte : entry->tail) CHECK(byte == 0xa5);
     // Rebind an existing layer; remove its old parent's borrowed edge.

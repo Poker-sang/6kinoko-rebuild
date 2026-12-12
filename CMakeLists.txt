@@ -681,7 +681,7 @@ add_executable(kinoko_act_association_contract
     src/reconstructed/act_array.cpp)
 target_include_directories(kinoko_act_association_contract PRIVATE include)
 target_compile_options(kinoko_act_association_contract PRIVATE /O2)
-add_test(NAME act_association_contract COMMAND kinoko_act_association_contract)
+add_asset_free_test(act_association_contract kinoko_act_association_contract)
 
 add_executable(kinoko_act_resource_pass_contract
     tests/act_resource_pass_contract.cpp src/reconstructed/act_document_resources.cpp)
