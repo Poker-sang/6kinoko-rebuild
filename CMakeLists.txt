@@ -375,6 +375,17 @@ target_link_libraries(kinoko_retdec_rebuild PRIVATE
     dbghelp
 )
 
+set(KINOKO_RUNTIME_DIR "${CMAKE_SOURCE_DIR}/runtime-builds/default" CACHE PATH
+    "Directory for built runtime executables")
+# All executables after the game are tools or contracts. Set their defaults
+# before creating targets so new contracts also ship in tools/.
+foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    set_target_properties(kinoko_retdec_rebuild PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY_${config} "${KINOKO_RUNTIME_DIR}")
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${config} "${KINOKO_RUNTIME_DIR}/tools")
+    set(CMAKE_PDB_OUTPUT_DIRECTORY_${config} "${KINOKO_RUNTIME_DIR}/tools")
+endforeach()
+
 add_executable(kinoko_archive_inspect
     tools/inspect_archive.cpp
 )
@@ -404,9 +415,13 @@ target_include_directories(kinoko_archive_smoke PRIVATE include)
 target_link_libraries(kinoko_archive_smoke PRIVATE kinoko_core)
 
 set(KINOKO_REFERENCE_DIR "${CMAKE_SOURCE_DIR}/../6kinoko" CACHE PATH "Directory containing the original DAT files")
-set(KINOKO_RUNTIME_DIR "${CMAKE_SOURCE_DIR}/runtime-builds/default" CACHE PATH
-    "Directory for built runtime executables")
 enable_testing()
+
+function(add_asset_free_test name)
+    add_test(NAME ${name} COMMAND ${ARGN})
+    set_tests_properties(${name} PROPERTIES LABELS ci-asset-free)
+endfunction()
+
 add_executable(kinoko_application_contract tests/application_contract.cpp
     src/reconstructed/application_runtime.cpp src/reconstructed/scene_queue.cpp)
 target_include_directories(kinoko_application_contract PRIVATE include)
@@ -456,13 +471,13 @@ target_link_options(kinoko_stage_contract PRIVATE /OPT:REF /OPT:ICF
 target_link_libraries(kinoko_stage_contract PRIVATE
     $<TARGET_PROPERTY:kinoko_retdec_rebuild,LINK_LIBRARIES>)
 add_test(NAME act_ownership_chain_contract COMMAND kinoko_stage_contract --act-ownership-chain)
-add_test(NAME stage_native_contract COMMAND kinoko_stage_contract)
+add_asset_free_test(stage_native_contract kinoko_stage_contract)
 add_test(NAME squirrel_owned_state_exit_contract COMMAND kinoko_stage_contract --owned-state-exit)
 foreach(entity IN ITEMS Init0989 Init0cfb Init0d0c)
     add_test(NAME entity_${entity}_contract
         COMMAND kinoko_stage_contract --entity-stutter "${KINOKO_REFERENCE_DIR}" ${entity})
 endforeach()
-add_test(NAME damage_pause_contract COMMAND kinoko_stage_contract --damage-pause)
+add_asset_free_test(damage_pause_contract kinoko_stage_contract --damage-pause)
 add_test(NAME crystal_countdown_contract
     COMMAND kinoko_stage_contract --crystal-countdown "${KINOKO_REFERENCE_DIR}")
 add_test(NAME moving_map_contract
@@ -497,45 +512,45 @@ endforeach()
 
 add_executable(kinoko_quad_transform_contract tests/quad_transform_contract.cpp src/reconstructed/quad_transform.cpp src/reconstructed/angle_math.cpp)
 target_include_directories(kinoko_quad_transform_contract PRIVATE include)
-add_test(NAME quad_transform_contract COMMAND kinoko_quad_transform_contract)
+add_asset_free_test(quad_transform_contract kinoko_quad_transform_contract)
 
 add_executable(kinoko_angle_math_contract tests/angle_math_contract.cpp src/reconstructed/angle_math.cpp)
 target_include_directories(kinoko_angle_math_contract PRIVATE include)
 target_compile_options(kinoko_angle_math_contract PRIVATE /fp:strict)
-add_test(NAME angle_math_contract COMMAND kinoko_angle_math_contract)
+add_asset_free_test(angle_math_contract kinoko_angle_math_contract)
 
 add_executable(kinoko_sprite_draw_contract tests/sprite_draw_contract.cpp src/reconstructed/sprite.cpp src/reconstructed/angle_math.cpp)
 target_include_directories(kinoko_sprite_draw_contract PRIVATE include)
-add_test(NAME sprite_draw_contract COMMAND kinoko_sprite_draw_contract)
+add_asset_free_test(sprite_draw_contract kinoko_sprite_draw_contract)
 
 add_executable(kinoko_game_math_contract tests/game_math_contract.cpp)
 target_link_libraries(kinoko_game_math_contract PRIVATE kinoko_actor_collision)
 target_compile_options(kinoko_game_math_contract PRIVATE /fp:strict)
-add_test(NAME game_math_contract COMMAND kinoko_game_math_contract)
+add_asset_free_test(game_math_contract kinoko_game_math_contract)
 
 add_executable(kinoko_legacy_abi_contract tests/legacy_abi_contract.cpp)
 target_link_libraries(kinoko_legacy_abi_contract PRIVATE kinoko_legacy_abi)
-add_test(NAME legacy_abi_contract COMMAND kinoko_legacy_abi_contract)
+add_asset_free_test(legacy_abi_contract kinoko_legacy_abi_contract)
 
 add_executable(kinoko_texture_binding_contract tests/texture_binding_contract.cpp src/reconstructed/texture_binding.cpp)
 target_include_directories(kinoko_texture_binding_contract PRIVATE include)
-add_test(NAME texture_binding_contract COMMAND kinoko_texture_binding_contract)
+add_asset_free_test(texture_binding_contract kinoko_texture_binding_contract)
 
 add_executable(kinoko_texture_image_contract tests/texture_image_contract.cpp src/reconstructed/texture_image.cpp)
 target_include_directories(kinoko_texture_image_contract PRIVATE include)
-add_test(NAME texture_image_contract COMMAND kinoko_texture_image_contract)
+add_asset_free_test(texture_image_contract kinoko_texture_image_contract)
 
 add_executable(kinoko_bitmap_contract tests/bitmap_contract.cpp src/reconstructed/bitmap.cpp)
 target_include_directories(kinoko_bitmap_contract PRIVATE include)
-add_test(NAME bitmap_contract COMMAND kinoko_bitmap_contract)
+add_asset_free_test(bitmap_contract kinoko_bitmap_contract)
 
 add_executable(kinoko_string_atlas_contract tests/string_atlas_contract.cpp src/reconstructed/string_render.cpp)
 target_link_libraries(kinoko_string_atlas_contract PRIVATE kinoko_legacy_string)
-add_test(NAME string_atlas_contract COMMAND kinoko_string_atlas_contract)
+add_asset_free_test(string_atlas_contract kinoko_string_atlas_contract)
 
 add_executable(kinoko_texture_store_contract tests/texture_store_contract.cpp)
 target_link_libraries(kinoko_texture_store_contract PRIVATE kinoko_native_methods user32)
-add_test(NAME texture_store_contract COMMAND kinoko_texture_store_contract)
+add_asset_free_test(texture_store_contract kinoko_texture_store_contract)
 
 add_executable(kinoko_act_frame_contract
     tests/act_frame_contract.cpp
@@ -546,17 +561,17 @@ add_executable(kinoko_act_frame_contract
     src/reconstructed/legacy_abi.cpp)
 target_include_directories(kinoko_act_frame_contract PRIVATE include)
 target_link_libraries(kinoko_act_frame_contract PRIVATE user32)
-add_test(NAME act_frame_contract COMMAND kinoko_act_frame_contract)
+add_asset_free_test(act_frame_contract kinoko_act_frame_contract)
 
 add_executable(kinoko_diagnostics_capture tests/diagnostics_capture.cpp)
 target_link_libraries(kinoko_diagnostics_capture PRIVATE kinoko_diagnostics dbghelp)
-add_test(NAME diagnostics_capture COMMAND kinoko_diagnostics_capture)
+add_asset_free_test(diagnostics_capture kinoko_diagnostics_capture)
 
 add_executable(kinoko_upstream_bindings_contract tests/upstream_bindings_contract.cpp)
 target_include_directories(kinoko_upstream_bindings_contract PRIVATE "${KINOKO_SQPLUS_DIR}"
     "${KINOKO_BINDING_ROOT}/third_party/sqrat-0.8.1/include")
 target_link_libraries(kinoko_upstream_bindings_contract PRIVATE kinoko_squirrel_cpp_vm)
-add_test(NAME upstream_bindings_contract COMMAND kinoko_upstream_bindings_contract)
+add_asset_free_test(upstream_bindings_contract kinoko_upstream_bindings_contract)
 set_tests_properties(upstream_bindings_contract PROPERTIES TIMEOUT 120)
 
 add_executable(kinoko_savedata_file_contract tests/savedata_file_contract.cpp
@@ -565,7 +580,7 @@ target_include_directories(kinoko_savedata_file_contract PRIVATE
     include "${KINOKO_SQUIRREL2_ROOT}/include")
 target_link_libraries(kinoko_savedata_file_contract PRIVATE kinoko_squirrel_cpp_vm)
 target_link_options(kinoko_savedata_file_contract PRIVATE /OPT:REF /OPT:ICF)
-add_test(NAME savedata_file_contract COMMAND kinoko_savedata_file_contract)
+add_asset_free_test(savedata_file_contract kinoko_savedata_file_contract)
 set_tests_properties(savedata_file_contract PROPERTIES TIMEOUT 60)
 
 add_executable(kinoko_squirrel_source_vm_contract tests/squirrel_source_vm_contract.cpp)
@@ -573,31 +588,31 @@ target_include_directories(kinoko_squirrel_source_vm_contract PRIVATE
     include "${KINOKO_SQUIRREL2_ROOT}/include")
 target_link_libraries(kinoko_squirrel_source_vm_contract PRIVATE kinoko_squirrel_cpp_vm)
 target_link_options(kinoko_squirrel_source_vm_contract PRIVATE /OPT:REF /OPT:ICF)
-add_test(NAME squirrel_source_vm_contract COMMAND kinoko_squirrel_source_vm_contract)
+add_asset_free_test(squirrel_source_vm_contract kinoko_squirrel_source_vm_contract)
 set_tests_properties(squirrel_source_vm_contract PROPERTIES TIMEOUT 60)
 
 add_executable(kinoko_native_record_view_contract tests/native_record_view_contract.cpp)
 target_include_directories(kinoko_native_record_view_contract PRIVATE include)
-add_test(NAME native_record_view_contract COMMAND kinoko_native_record_view_contract)
+add_asset_free_test(native_record_view_contract kinoko_native_record_view_contract)
 
 add_executable(kinoko_actor_records_contract tests/actor_records_contract.cpp)
 target_include_directories(kinoko_actor_records_contract PRIVATE include)
 target_link_libraries(kinoko_actor_records_contract PRIVATE kinoko_native_methods)
-add_test(NAME actor_records_contract COMMAND kinoko_actor_records_contract)
+add_asset_free_test(actor_records_contract kinoko_actor_records_contract)
 
 add_executable(kinoko_com_owner_contract tests/com_owner_contract.cpp)
 target_include_directories(kinoko_com_owner_contract PRIVATE include)
-add_test(NAME com_owner_contract COMMAND kinoko_com_owner_contract)
+add_asset_free_test(com_owner_contract kinoko_com_owner_contract)
 
 add_executable(kinoko_vorbis_decoder_contract tests/vorbis_decoder_contract.cpp)
 target_link_libraries(kinoko_vorbis_decoder_contract PRIVATE kinoko_vorbis_decoder kinoko_vorbisenc)
-add_test(NAME vorbis_decoder_contract COMMAND kinoko_vorbis_decoder_contract --snapshot "${CMAKE_BINARY_DIR}/vorbis-snapshot.bin")
+add_asset_free_test(vorbis_decoder_contract kinoko_vorbis_decoder_contract --snapshot "${CMAKE_BINARY_DIR}/vorbis-snapshot.bin")
 
 add_executable(kinoko_audio_runtime_contract tests/audio_runtime_contract.cpp)
 target_include_directories(kinoko_audio_runtime_contract PRIVATE include)
 target_compile_definitions(kinoko_audio_runtime_contract PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(kinoko_audio_runtime_contract PRIVATE kinoko_vorbis_decoder kinoko_actor_collision ole32 dxguid winmm user32)
-add_test(NAME audio_runtime_contract COMMAND kinoko_audio_runtime_contract)
+add_asset_free_test(audio_runtime_contract kinoko_audio_runtime_contract)
 set_tests_properties(audio_runtime_contract PROPERTIES TIMEOUT 60)
 
 add_executable(kinoko_squirrel_c_api_contract
@@ -606,17 +621,17 @@ target_include_directories(kinoko_squirrel_c_api_contract PRIVATE include
     "${KINOKO_SQUIRREL2_ROOT}/include")
 target_link_libraries(kinoko_squirrel_c_api_contract PRIVATE kinoko_squirrel_cpp_vm)
 target_link_options(kinoko_squirrel_c_api_contract PRIVATE /OPT:REF /OPT:ICF)
-add_test(NAME squirrel_c_api_contract COMMAND kinoko_squirrel_c_api_contract)
+add_asset_free_test(squirrel_c_api_contract kinoko_squirrel_c_api_contract)
 set_tests_properties(squirrel_c_api_contract PROPERTIES TIMEOUT 60)
 
 add_executable(kinoko_legacy_method_entries_contract tests/legacy_method_entries_contract.cpp)
 target_link_libraries(kinoko_legacy_method_entries_contract PRIVATE kinoko_legacy_abi)
-add_test(NAME legacy_method_entries_contract COMMAND kinoko_legacy_method_entries_contract)
+add_asset_free_test(legacy_method_entries_contract kinoko_legacy_method_entries_contract)
 
 add_executable(kinoko_legacy_string_contract tests/legacy_string_contract.cpp)
 target_link_libraries(kinoko_legacy_string_contract PRIVATE kinoko_legacy_string)
 target_compile_options(kinoko_legacy_string_contract PRIVATE /Od /RTC1)
-add_test(NAME legacy_string_contract COMMAND kinoko_legacy_string_contract)
+add_asset_free_test(legacy_string_contract kinoko_legacy_string_contract)
 
 # These scoped owners call reconstructed C++ functions through C-linkage ports.
 # /EHsc incorrectly promises that such ports cannot throw; /EHsc- retains
@@ -645,21 +660,21 @@ add_executable(kinoko_act_layer_contract
     tests/act_layer_contract.cpp src/reconstructed/act_layer_access.cpp)
 target_include_directories(kinoko_act_layer_contract PRIVATE include)
 target_compile_options(kinoko_act_layer_contract PRIVATE /O2)
-add_test(NAME act_layer_contract COMMAND kinoko_act_layer_contract)
+add_asset_free_test(act_layer_contract kinoko_act_layer_contract)
 
 add_executable(kinoko_act_layer_span_contract tests/act_layer_span_contract.cpp)
 target_include_directories(kinoko_act_layer_span_contract PRIVATE include)
-add_test(NAME act_layer_span_contract COMMAND kinoko_act_layer_span_contract)
+add_asset_free_test(act_layer_span_contract kinoko_act_layer_span_contract)
 
 add_executable(kinoko_act_script_text_contract tests/act_script_text_contract.cpp)
 target_include_directories(kinoko_act_script_text_contract PRIVATE include "${KINOKO_SQUIRREL2_ROOT}/include")
 target_link_libraries(kinoko_act_script_text_contract PRIVATE kinoko_squirrel_cpp_vm kinoko_legacy_string)
-add_test(NAME act_script_text_contract COMMAND kinoko_act_script_text_contract)
+add_asset_free_test(act_script_text_contract kinoko_act_script_text_contract)
 
 add_executable(kinoko_act_clock_contract tests/act_clock_contract.cpp)
 target_include_directories(kinoko_act_clock_contract PRIVATE include)
 target_compile_options(kinoko_act_clock_contract PRIVATE /O2)
-add_test(NAME act_clock_contract COMMAND kinoko_act_clock_contract)
+add_asset_free_test(act_clock_contract kinoko_act_clock_contract)
 
 add_executable(kinoko_act_association_contract
     tests/act_association_contract.cpp src/reconstructed/act_document_association.cpp
@@ -678,7 +693,7 @@ add_test(NAME act_resource_pass_contract COMMAND kinoko_act_resource_pass_contra
 add_executable(kinoko_map_layer_binding_contract tests/map_layer_binding_contract.cpp
     src/reconstructed/map_layer_binding.cpp src/reconstructed/native_buffer.cpp)
 target_include_directories(kinoko_map_layer_binding_contract PRIVATE include)
-add_test(NAME map_layer_binding_contract COMMAND kinoko_map_layer_binding_contract)
+add_asset_free_test(map_layer_binding_contract kinoko_map_layer_binding_contract)
 
 add_executable(kinoko_act_document_contract
     tests/act_document_contract.cpp
@@ -686,46 +701,45 @@ add_executable(kinoko_act_document_contract
 target_include_directories(kinoko_act_document_contract PRIVATE include)
 target_link_libraries(kinoko_act_document_contract PRIVATE kinoko_legacy_string)
 target_compile_options(kinoko_act_document_contract PRIVATE /Od /RTC1)
-add_test(NAME act_document_contract COMMAND kinoko_act_document_contract)
+add_asset_free_test(act_document_contract kinoko_act_document_contract)
 add_executable(kinoko_act_document_optimized_contract
     tests/act_document_contract.cpp src/reconstructed/act_document_io.cpp)
 target_include_directories(kinoko_act_document_optimized_contract PRIVATE include)
 target_link_libraries(kinoko_act_document_optimized_contract PRIVATE kinoko_legacy_string)
 target_compile_options(kinoko_act_document_optimized_contract PRIVATE /O2)
-add_test(NAME act_document_optimized_contract COMMAND kinoko_act_document_optimized_contract)
+add_asset_free_test(act_document_optimized_contract kinoko_act_document_optimized_contract)
 
 add_executable(kinoko_stage_owner_contract
     tests/stage_owner_contract.cpp src/reconstructed/stage_runtime.cpp
     src/reconstructed/stage_cleanup.cpp src/reconstructed/act_source.cpp)
 target_include_directories(kinoko_stage_owner_contract PRIVATE include "${KINOKO_SQUIRREL2_ROOT}/include")
 target_compile_options(kinoko_stage_owner_contract PRIVATE /O2)
-add_test(NAME stage_owner_contract COMMAND kinoko_stage_owner_contract)
+add_asset_free_test(stage_owner_contract kinoko_stage_owner_contract)
 # This is the real CFileReader + ACT payload + source/runtime/cleanup path.
 # Its generated ACT fixture needs neither DAT files nor graphics/VM startup.
-add_test(NAME act_document_lifetime_contract
-    COMMAND kinoko_stage_contract --act-document-lifetime)
+add_asset_free_test(act_document_lifetime_contract kinoko_stage_contract --act-document-lifetime)
 
 set_tests_properties(legacy_string_contract PROPERTIES TIMEOUT 60)
 
 add_executable(kinoko_retdec_memory_contract tests/retdec_memory_contract.cpp)
 target_link_libraries(kinoko_retdec_memory_contract PRIVATE kinoko_retdec_support)
-add_test(NAME retdec_memory_contract COMMAND kinoko_retdec_memory_contract)
+add_asset_free_test(retdec_memory_contract kinoko_retdec_memory_contract)
 
 add_executable(kinoko_diagnostics_filter_contract tests/diagnostics_filter_contract.cpp)
 target_include_directories(kinoko_diagnostics_filter_contract PRIVATE include)
-add_test(NAME diagnostics_filter_contract COMMAND kinoko_diagnostics_filter_contract)
+add_asset_free_test(diagnostics_filter_contract kinoko_diagnostics_filter_contract)
 
 add_executable(kinoko_squirrel_refcount_contract tests/squirrel_refcount_contract.cpp)
 target_include_directories(kinoko_squirrel_refcount_contract PRIVATE include
     "${KINOKO_SQUIRREL2_ROOT}/include" "${KINOKO_SQUIRREL2_ROOT}/squirrel")
 target_link_libraries(kinoko_squirrel_refcount_contract PRIVATE kinoko_squirrel_cpp_vm kinoko_legacy_abi)
-add_test(NAME squirrel_refcount_contract COMMAND kinoko_squirrel_refcount_contract)
+add_asset_free_test(squirrel_refcount_contract kinoko_squirrel_refcount_contract)
 
 add_executable(kinoko_squirrel_host_object_contract tests/squirrel_host_object_contract.cpp)
 target_include_directories(kinoko_squirrel_host_object_contract PRIVATE include
     "${KINOKO_SQUIRREL2_ROOT}/include" "${KINOKO_SQUIRREL2_ROOT}/squirrel")
 target_link_libraries(kinoko_squirrel_host_object_contract PRIVATE kinoko_squirrel_cpp_vm)
-add_test(NAME squirrel_host_object_contract COMMAND kinoko_squirrel_host_object_contract)
+add_asset_free_test(squirrel_host_object_contract kinoko_squirrel_host_object_contract)
 set_tests_properties(squirrel_host_object_contract PROPERTIES TIMEOUT 60)
 
 add_executable(kinoko_squirrel_pair_contract tests/squirrel_pair_contract.cpp)
@@ -733,7 +747,7 @@ target_include_directories(kinoko_squirrel_pair_contract PRIVATE include
     "${KINOKO_SQUIRREL2_ROOT}/include" "${KINOKO_SQUIRREL2_ROOT}/squirrel")
 target_link_libraries(kinoko_squirrel_pair_contract PRIVATE kinoko_squirrel_cpp_vm)
 target_link_options(kinoko_squirrel_pair_contract PRIVATE /OPT:REF /OPT:ICF)
-add_test(NAME squirrel_pair_contract COMMAND kinoko_squirrel_pair_contract)
+add_asset_free_test(squirrel_pair_contract kinoko_squirrel_pair_contract)
 set_tests_properties(squirrel_pair_contract PROPERTIES TIMEOUT 60)
 
 foreach(contract IN ITEMS sqrat_object native_property)
@@ -741,7 +755,7 @@ foreach(contract IN ITEMS sqrat_object native_property)
     target_include_directories(kinoko_${contract}_contract PRIVATE include
         "${KINOKO_SQUIRREL2_ROOT}/include" "${KINOKO_SQUIRREL2_ROOT}/squirrel")
     target_link_libraries(kinoko_${contract}_contract PRIVATE kinoko_squirrel_cpp_vm)
-    add_test(NAME ${contract}_contract COMMAND kinoko_${contract}_contract)
+    add_asset_free_test(${contract}_contract kinoko_${contract}_contract)
     set_tests_properties(${contract}_contract PROPERTIES TIMEOUT 60)
 endforeach()
 add_executable(kinoko_squirrel_binding_contract tests/squirrel_binding_contract.cpp)
@@ -749,7 +763,7 @@ target_include_directories(kinoko_squirrel_binding_contract PRIVATE include
     "${KINOKO_SQUIRREL2_ROOT}/include" "${KINOKO_SQUIRREL2_ROOT}/squirrel")
 target_link_libraries(kinoko_squirrel_binding_contract PRIVATE kinoko_squirrel_cpp_vm kinoko_legacy_abi)
 target_link_options(kinoko_squirrel_binding_contract PRIVATE /OPT:REF /OPT:ICF)
-add_test(NAME squirrel_binding_contract COMMAND kinoko_squirrel_binding_contract)
+add_asset_free_test(squirrel_binding_contract kinoko_squirrel_binding_contract)
 set_tests_properties(squirrel_binding_contract PROPERTIES TIMEOUT 60)
 
 foreach(contract IN ITEMS squirrel_native_calls squirrel_game_objects)
@@ -758,7 +772,7 @@ foreach(contract IN ITEMS squirrel_native_calls squirrel_game_objects)
         "${KINOKO_SQUIRREL2_ROOT}/include" "${KINOKO_SQUIRREL2_ROOT}/squirrel")
     target_link_libraries(kinoko_${contract}_contract PRIVATE kinoko_squirrel_cpp_vm kinoko_legacy_abi)
     target_link_options(kinoko_${contract}_contract PRIVATE /OPT:REF /OPT:ICF)
-    add_test(NAME ${contract}_contract COMMAND kinoko_${contract}_contract)
+    add_asset_free_test(${contract}_contract kinoko_${contract}_contract)
     set_tests_properties(${contract}_contract PROPERTIES TIMEOUT 60)
 endforeach()
 
@@ -766,7 +780,7 @@ endforeach()
 add_executable(kinoko_boost_control_contract tests/boost_control_contract.cpp)
 target_include_directories(kinoko_boost_control_contract PRIVATE "${KINOKO_BOOST_ROOT}")
 target_link_libraries(kinoko_boost_control_contract PRIVATE kinoko_boost_count)
-add_test(NAME boost_control_contract COMMAND kinoko_boost_control_contract)
+add_asset_free_test(boost_control_contract kinoko_boost_control_contract)
 set_tests_properties(boost_control_contract PROPERTIES TIMEOUT 120)
 
 add_executable(kinoko_native_control_contract tests/native_control_contract.cpp)
@@ -775,7 +789,7 @@ target_link_libraries(kinoko_base_utilities_contract PRIVATE kinoko_base_utiliti
 add_test(NAME base_utilities_contract COMMAND kinoko_base_utilities_contract)
 target_include_directories(kinoko_native_control_contract PRIVATE "${KINOKO_BOOST_ROOT}")
 target_link_libraries(kinoko_native_control_contract PRIVATE kinoko_native_control)
-add_test(NAME native_control_contract COMMAND kinoko_native_control_contract)
+add_asset_free_test(native_control_contract kinoko_native_control_contract)
 set_tests_properties(native_control_contract PROPERTIES TIMEOUT 120)
 
 add_executable(kinoko_device_lifecycle_contract tests/device_lifecycle_contract.cpp
@@ -802,7 +816,7 @@ add_executable(kinoko_act_layout_render_contract tests/act_layout_render_contrac
     src/reconstructed/act_render_state.cpp src/reconstructed/render_state.cpp)
 target_include_directories(kinoko_act_layout_render_contract PRIVATE include)
 target_link_libraries(kinoko_act_layout_render_contract PRIVATE kinoko_legacy_string user32)
-add_test(NAME act_layout_render_contract COMMAND kinoko_act_layout_render_contract)
+add_asset_free_test(act_layout_render_contract kinoko_act_layout_render_contract)
 
 add_executable(kinoko_mesh_layout_contract tests/mesh_layout_contract.cpp
     src/reconstructed/mesh_model.cpp src/reconstructed/act_layout_3d.cpp)
@@ -823,21 +837,21 @@ add_test(NAME map_visible_contract COMMAND kinoko_map_visible_contract)
 add_executable(kinoko_actor_render_contract tests/actor_render_contract.cpp)
 target_include_directories(kinoko_actor_render_contract PRIVATE include)
 target_link_libraries(kinoko_actor_render_contract PRIVATE kinoko_native_methods)
-add_test(NAME actor_render_contract COMMAND kinoko_actor_render_contract)
+add_asset_free_test(actor_render_contract kinoko_actor_render_contract)
 
 add_executable(kinoko_pat_animation_contract tests/pat_animation_contract.cpp)
 target_include_directories(kinoko_pat_animation_contract PRIVATE include)
 target_link_libraries(kinoko_pat_animation_contract PRIVATE kinoko_native_methods)
-add_test(NAME pat_animation_contract COMMAND kinoko_pat_animation_contract)
+add_asset_free_test(pat_animation_contract kinoko_pat_animation_contract)
 
 add_executable(kinoko_act_key_clone_contract tests/act_key_clone_contract.cpp src/reconstructed/act_key_clone.cpp)
 target_include_directories(kinoko_act_key_clone_contract PRIVATE include)
 target_link_libraries(kinoko_act_key_clone_contract PRIVATE kinoko_legacy_string)
-add_test(NAME act_key_clone_contract COMMAND kinoko_act_key_clone_contract)
+add_asset_free_test(act_key_clone_contract kinoko_act_key_clone_contract)
 
 add_executable(kinoko_collision_support_contract tests/collision_support_contract.cpp)
 target_link_libraries(kinoko_collision_support_contract PRIVATE kinoko_native_methods kinoko_actor_collision kinoko_native_control)
-add_test(NAME collision_support_contract COMMAND kinoko_collision_support_contract)
+add_asset_free_test(collision_support_contract kinoko_collision_support_contract)
 
 add_executable(kinoko_actor_initialization_contract tests/actor_initialization_contract.cpp
     src/squirrel/actor_initialization.cpp)
@@ -859,7 +873,7 @@ target_include_directories(kinoko_actor_lifecycle_contract PRIVATE include "${KI
 target_link_libraries(kinoko_actor_lifecycle_contract PRIVATE kinoko_squirrel_cpp_vm kinoko_legacy_abi)
 target_compile_options(kinoko_actor_lifecycle_contract PRIVATE /Od /RTC1)
 target_link_options(kinoko_actor_lifecycle_contract PRIVATE /OPT:REF /OPT:ICF)
-add_test(NAME actor_lifecycle_contract COMMAND kinoko_actor_lifecycle_contract)
+add_asset_free_test(actor_lifecycle_contract kinoko_actor_lifecycle_contract)
 set_tests_properties(actor_lifecycle_contract PROPERTIES TIMEOUT 120)
 
 
@@ -869,7 +883,7 @@ add_executable(kinoko_file_archive_contract tests/file_archive_contract.cpp
     src/reconstructed/archive_random.cpp)
 target_include_directories(kinoko_file_archive_contract PRIVATE include)
 target_link_libraries(kinoko_file_archive_contract PRIVATE kinoko_zlib user32)
-add_test(NAME file_archive_contract COMMAND kinoko_file_archive_contract)
+add_asset_free_test(file_archive_contract kinoko_file_archive_contract)
 
 add_executable(kinoko_map_loading_contract tests/map_loading_contract.cpp
     src/reconstructed/map_loading.cpp)
@@ -895,7 +909,7 @@ add_test(NAME input_keys_contract COMMAND kinoko_input_keys_contract)
 
 add_executable(kinoko_input_device_contract tests/input_device_contract.cpp src/reconstructed/physical_input.cpp)
 target_include_directories(kinoko_input_device_contract PRIVATE include)
-add_test(NAME input_device_contract COMMAND kinoko_input_device_contract)
+add_asset_free_test(input_device_contract kinoko_input_device_contract)
 
 add_executable(kinoko_input_cluster_contract tests/input_cluster_contract.cpp src/reconstructed/input_aggregation.cpp)
 target_include_directories(kinoko_input_cluster_contract PRIVATE include)
@@ -909,77 +923,12 @@ add_executable(kinoko_input_frame_contract tests/input_frame_contract.cpp src/re
 target_include_directories(kinoko_input_frame_contract PRIVATE include)
 add_test(NAME input_frame_contract COMMAND kinoko_input_frame_contract)
 
-set(KINOKO_TOOL_TARGETS
-    kinoko_map_layer_binding_contract
-    kinoko_act_script_text_contract
-    kinoko_map_loading_contract
-    kinoko_input_frame_contract
-    kinoko_input_copy_contract
-    kinoko_input_cluster_contract
-    kinoko_input_device_contract
-    kinoko_input_keys_contract
-    kinoko_texture_binding_contract
-    kinoko_texture_image_contract
-    kinoko_bitmap_contract
-    kinoko_string_atlas_contract
-    kinoko_actor_state_contract kinoko_actor_initialization_contract
-    kinoko_map_manager_contract
-    kinoko_scene_operations_contract
-    kinoko_game_script_contract
-    kinoko_game_lifecycle_contract
-    kinoko_file_archive_contract
-    kinoko_act_layer_contract
-    kinoko_act_clock_contract
-    kinoko_act_document_optimized_contract
-    kinoko_act_resource_pass_contract
-    kinoko_act_association_contract
-    kinoko_stage_owner_contract
-    kinoko_act_document_contract
-    kinoko_boost_control_contract
-    kinoko_upstream_bindings_contract
-    kinoko_vorbis_decoder_contract
-    kinoko_native_control_contract
-    kinoko_legacy_string_contract
-    kinoko_act_frame_contract
-    kinoko_native_record_view_contract
-    kinoko_actor_records_contract
-    kinoko_com_owner_contract
-    kinoko_audio_runtime_contract
-    kinoko_squirrel_c_api_contract
-    kinoko_actor_lifecycle_contract
-    kinoko_actor_manager_contract kinoko_application_contract kinoko_base_utilities_contract
-    kinoko_actor_render_contract
-    kinoko_act_layout_render_contract
-    kinoko_mesh_layout_contract
-    kinoko_map_chip_cache_contract
-    kinoko_map_visible_contract
-    kinoko_camera_contract
-    kinoko_device_lifecycle_contract
-    kinoko_quad_submit_contract
-    kinoko_pat_animation_contract kinoko_act_key_clone_contract kinoko_collision_support_contract
-    kinoko_archive_inspect kinoko_archive_smoke
-    kinoko_asset_probe kinoko_dump_inspect kinoko_process_dump kinoko_stage_contract
-    kinoko_legacy_abi_contract kinoko_game_math_contract
-    kinoko_texture_store_contract
-    kinoko_diagnostics_capture
-    kinoko_squirrel_source_vm_contract
-    kinoko_savedata_file_contract
-    kinoko_legacy_method_entries_contract kinoko_retdec_memory_contract
-    kinoko_diagnostics_filter_contract kinoko_squirrel_refcount_contract
-    kinoko_squirrel_host_object_contract
-    kinoko_squirrel_pair_contract
-    kinoko_sqrat_object_contract kinoko_native_property_contract
-    kinoko_squirrel_binding_contract
-    kinoko_squirrel_native_calls_contract kinoko_squirrel_game_objects_contract
-)
-
 option(KINOKO_BUILD_ORIGINAL_ORACLE "Build offline original-PE VM comparison tool" OFF)
 if(KINOKO_BUILD_ORIGINAL_ORACLE)
     add_library(kinoko_original_vm_probe SHARED tools/original_vm_oracle.cpp)
     target_include_directories(kinoko_original_vm_probe PRIVATE include)
     target_link_libraries(kinoko_original_vm_probe PRIVATE kinoko_squirrel_cpp_vm kinoko_actor_collision)
     add_executable(kinoko_original_vm_oracle tools/original_vm_oracle_host.cpp)
-    list(APPEND KINOKO_TOOL_TARGETS kinoko_original_vm_oracle kinoko_original_vm_probe)
 endif()
 
 # Migration contracts are compiled with every Win32 build. Execution remains
@@ -991,23 +940,6 @@ option(KINOKO_REGISTER_MIGRATION_TESTS "Register opt-in migration contracts" OFF
 if(KINOKO_REGISTER_MIGRATION_TESTS)
     add_test(NAME act_layer_storage_contract COMMAND kinoko_act_layer_storage_contract)
 endif()
-
-list(APPEND KINOKO_TOOL_TARGETS kinoko_act_layer_storage_contract)
-
-foreach(config Debug Release RelWithDebInfo MinSizeRel)
-    string(TOUPPER "${config}" config_upper)
-    set_target_properties(
-        kinoko_retdec_rebuild
-        PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY_${config_upper} "${KINOKO_RUNTIME_DIR}"
-    )
-    set_target_properties(
-        ${KINOKO_TOOL_TARGETS}
-        PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY_${config_upper} "${KINOKO_RUNTIME_DIR}/tools"
-        PDB_OUTPUT_DIRECTORY_${config_upper} "${KINOKO_RUNTIME_DIR}/tools"
-    )
-endforeach()
 
 set_source_files_properties(src/reconstructed/map_manager.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
 
