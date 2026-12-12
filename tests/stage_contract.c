@@ -4309,6 +4309,7 @@ static int test_script_registrations(int32_t vm, int32_t *root) {
     int32_t input[384] = {0};
     input[8] = 73; /* Original GetAssign(-1,3): record +16, then (3+1)*4. */
     kinoko_register_input_class();
+    CHECK(kinoko_sqplus_object_type(kinoko_input_class_storage) == OT_CLASS);
     CHECK(sq_gettop(kinoko_vm(vm)) == top);
     sq_pushroottable(kinoko_vm(vm));
     sq_pushstring(kinoko_vm(vm), "registrationInput", -1);
@@ -4732,6 +4733,8 @@ static int test_camera_map_bindings(int32_t vm, int32_t *root) {
     const int top=sq_gettop(kinoko_vm(vm));
     int32_t camera[128]={0}, map[32]={0};
     kinoko_register_camera_binding(); kinoko_register_map_binding();
+    CHECK(kinoko_sqplus_object_type(kinoko_camera_class_storage) == OT_CLASS);
+    CHECK(kinoko_sqplus_object_type(kinoko_map_class_storage) == OT_CLASS);
     const char *names[]={"Camera","Map"}, *slots[]={"moduleCamera","moduleMap"};
     int32_t pointers[]={PTR(camera),PTR(map)};
     for(int i=0;i<2;++i) {
@@ -6141,6 +6144,7 @@ int main(int argc, char **argv) {
     }
     CHECK(kinoko_actor_manager_construct((KinokoActorManager *)(intptr_t)(manager)));
     kinoko_actor_register_script_class();
+    CHECK(kinoko_sqplus_object_type(kinoko_actor_class_storage) == OT_CLASS);
     CHECK(execute_source(vm,root+2,
         "if(Actor.step!=null || Actor.user!=null) throw \"Actor null class defaults\";"));
     CHECK(test_delegate_lifetime(vm, root)==0);

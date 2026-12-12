@@ -13,39 +13,38 @@ inline auto show_call_stack_entry = kinoko_native_no_arguments_entry;
 template<class Function> void* entry(Function function) {
     return reinterpret_cast<void*>(function);
 }
-struct NativeMethod { const char* name; void* target; SQFUNCTION wrapper; };
 // Original 473010 order; targets retain their existing recovered ABI adapters.
 const NativeMethod methods[] = {
-    {"PostQuitMessage", entry(kinoko_host_close_window), kinoko_native_void_entry},
-    {"ReadCSV", entry(kinoko_script_read_csv), kinoko_native_string_object_result_entry},
-    {"LoadTable", entry(kinoko_savedata_load_file_entry), kinoko_native_string_object_result_entry},
-    {"SaveTable", entry(kinoko_savedata_save_file_entry), kinoko_native_string_object_result_entry},
-    {"SetGlobalUpdateFunction", entry(kinoko_script_set_global_update), kinoko_script_global_update_entry},
-    {"SetInitFunctionByID", entry(kinoko_script_set_init), kinoko_native_integer_pair_entry},
-    {"LoadAnimationData", entry(kinoko_script_load_animation), kinoko_native_string_bool_result_entry},
-    {"CreateActor", entry(kinoko_script_create_actor), kinoko_script_create_actor_entry},
-    {"CreateActorFromMap", entry(kinoko_script_create_map_actors), kinoko_native_string_object_callback},
-    {"ClearActor", entry(kinoko_script_clear_actors), kinoko_native_void_entry},
-    {"MoveActor", entry(kinoko_script_move_actors), kinoko_native_two_floats_entry},
-    {"ClearCollision", entry(kinoko_script_clear_collision), kinoko_native_void_entry},
-    {"CreateCollision", entry(kinoko_script_create_collision), kinoko_native_string_entry},
-    {"CreateEvent", entry(kinoko_script_create_event), kinoko_native_create_event_callback},
-    {"ClearRenderLayer", entry(kinoko_script_clear_render_layers), kinoko_native_void_entry},
-    {"CreateRenderLayer", entry(kinoko_script_create_render_layer), kinoko_native_string_entry},
-    {"LoadAct", entry(kinoko_script_load_act), kinoko_native_string_bool_result_entry},
-    {"LoadMap", entry(kinoko_script_load_map), kinoko_native_string_bool_result_entry},
-    {"LoadSE", entry(kinoko_audio_load_sound_table), kinoko_native_string_entry},
-    {"ReleaseMap", entry(kinoko_script_release_map), kinoko_native_void_entry},
-    {"MessageBox", entry(kinoko_host_show_message), kinoko_native_string_entry},
-    {"dprint", entry(kinoko_script_dprint_noop), kinoko_native_string_entry},
-    {"Sleep", entry(kinoko_host_sleep), kinoko_native_integer_entry},
-    {"timeGetTime", entry(kinoko_host_milliseconds), kinoko_native_integer_result_entry},
-    {"PlaySE", entry(kinoko_audio_play_sound), kinoko_native_integer_entry},
-    {"PlayBgm", entry(kinoko_audio_play_bgm), kinoko_native_string_two_integer_truth_callback},
-    {"PlayBgmMargin", entry(kinoko_audio_play_bgm_margin), kinoko_native_string_three_integer_truth_callback},
-    {"FadeBgm", entry(kinoko_audio_fade_bgm), kinoko_native_two_integer_entry},
-    {"StopBgm", entry(kinoko_audio_stop_bgm), kinoko_native_void_entry},
-    {"PauseBgm", entry(kinoko_audio_pause_bgm), kinoko_native_void_entry},
+    {"PostQuitMessage", kinoko_host_close_window, kinoko_native_void_entry},
+    {"ReadCSV", kinoko_script_read_csv, kinoko_native_string_object_result_entry},
+    {"LoadTable", kinoko_savedata_load_file_entry, kinoko_native_string_object_result_entry},
+    {"SaveTable", kinoko_savedata_save_file_entry, kinoko_native_string_object_result_entry},
+    {"SetGlobalUpdateFunction", kinoko_script_set_global_update, kinoko_script_global_update_entry},
+    {"SetInitFunctionByID", kinoko_script_set_init, kinoko_native_integer_pair_entry},
+    {"LoadAnimationData", kinoko_script_load_animation, kinoko_native_string_bool_result_entry},
+    {"CreateActor", kinoko_script_create_actor, kinoko_script_create_actor_entry},
+    {"CreateActorFromMap", kinoko_script_create_map_actors, kinoko_native_string_object_callback},
+    {"ClearActor", kinoko_script_clear_actors, kinoko_native_void_entry},
+    {"MoveActor", kinoko_script_move_actors, kinoko_native_two_floats_entry},
+    {"ClearCollision", kinoko_script_clear_collision, kinoko_native_void_entry},
+    {"CreateCollision", kinoko_script_create_collision, kinoko_native_string_entry},
+    {"CreateEvent", kinoko_script_create_event, kinoko_native_create_event_callback},
+    {"ClearRenderLayer", kinoko_script_clear_render_layers, kinoko_native_void_entry},
+    {"CreateRenderLayer", kinoko_script_create_render_layer, kinoko_native_string_entry},
+    {"LoadAct", kinoko_script_load_act, kinoko_native_string_bool_result_entry},
+    {"LoadMap", kinoko_script_load_map, kinoko_native_string_bool_result_entry},
+    {"LoadSE", kinoko_audio_load_sound_table, kinoko_native_string_entry},
+    {"ReleaseMap", kinoko_script_release_map, kinoko_native_void_entry},
+    {"MessageBox", kinoko_host_show_message, kinoko_native_string_entry},
+    {"dprint", kinoko_script_dprint_noop, kinoko_native_string_entry},
+    {"Sleep", kinoko_host_sleep, kinoko_native_integer_entry},
+    {"timeGetTime", kinoko_host_milliseconds, kinoko_native_integer_result_entry},
+    {"PlaySE", kinoko_audio_play_sound, kinoko_native_integer_entry},
+    {"PlayBgm", kinoko_audio_play_bgm, kinoko_native_string_two_integer_truth_callback},
+    {"PlayBgmMargin", kinoko_audio_play_bgm_margin, kinoko_native_string_three_integer_truth_callback},
+    {"FadeBgm", kinoko_audio_fade_bgm, kinoko_native_two_integer_entry},
+    {"StopBgm", kinoko_audio_stop_bgm, kinoko_native_void_entry},
+    {"PauseBgm", kinoko_audio_pause_bgm, kinoko_native_void_entry},
 };
 struct Constant { const char* name; int32_t value; };
 constexpr Constant constants[] = {
@@ -56,23 +55,21 @@ constexpr Constant constants[] = {
 } // namespace
 
 extern "C" void kinoko_register_global_methods(void* root_table) {
+    if (!current_vm() || !root_table) return;
     // Store the address directly: MSVC's generic entry deduction can lose the
     // explicit throwing C-linkage function type under /EHsc.
     void* target = entry(reinterpret_cast<int32_t (__cdecl *)(void)>(
         &kinoko_script_show_call_stack));
-    kinoko_sqrat_bind_object_function(root_table, "ShowCallStack", &target, 4,
-        entry(show_call_stack_entry), 0);
+    if (!kinoko_sqrat_bind_object_function(root_table, "ShowCallStack", &target, sizeof(target),
+            entry(show_call_stack_entry), 0)) return;
     target = entry(&kinoko_script_compile_file_argument);
-    kinoko_sqrat_bind_object_function(root_table, "CompileFile", &target, 4,
-        entry(kinoko_compile_file_native), 0);
+    if (!kinoko_sqrat_bind_object_function(root_table, "CompileFile", &target, sizeof(target),
+            entry(kinoko_compile_file_native), 0)) return;
     for (const auto& method : methods) {
         auto* vm = current_vm();
+        StackTop stack(vm);
         sq_pushroottable(vm);
-        sq_pushstring(vm, method.name, -1);
-        std::memcpy(sq_newuserdata(vm, sizeof method.target), &method.target, sizeof method.target);
-        sq_newclosure(vm, method.wrapper, 1);
-        sq_newslot(vm, -3, SQFalse);
-        sq_pop(vm, 1);
+        if (!bind_method(vm, method.name, method.target, method.wrapper)) return;
     }
 }
 
@@ -120,7 +117,7 @@ int32_t kinoko_register_root_bindings() {
     sq_getstackobj(current_vm(), -1, &root.value);
     sq_addref(root.vm, &root.value);
     sq_pop(current_vm(), 1);
-    kinoko_register_global_methods((void*)(uintptr_t)(address(&root)));
+    kinoko_register_global_methods(&root);
 
     ObjectStorage object{};
     bind_root_mask(object, &kinoko_game_masks.update, "updateMask",

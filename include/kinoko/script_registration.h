@@ -8,7 +8,7 @@ extern "C" {
 typedef struct KinokoInputScriptSymbols {
     const void *object_vtable;
     int32_t null_type, null_data;
-    const void *input_class;
+    void *input_class;
     void *root;
     void *vm;
     uint32_t manager_storage_bytes;

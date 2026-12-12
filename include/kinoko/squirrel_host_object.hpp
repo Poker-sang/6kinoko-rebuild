@@ -1,6 +1,7 @@
 #pragma once
 
 #include <squirrel.h>
+#include "kinoko/squirrel_host_compat.h"
 #include "kinoko/upstream_bindings.hpp"
 #include "kinoko/native_record_view.hpp"
 #include <cstddef>
@@ -17,6 +18,16 @@ struct ObjectStorage {
 };
 static_assert(sizeof(void*) == 4 && sizeof(HSQOBJECT) == 8);
 static_assert(sizeof(ObjectStorage) == 12 && offsetof(ObjectStorage, value) == 4);
+
+// Locals that use the active host VM and its traced destroy entry. A by-value
+// argument consumed by a native callee must not be placed in this owner.
+struct LocalHostObject {
+    ObjectStorage storage{};
+    LocalHostObject() { kinoko_sqplus_object_initialize(&storage); }
+    ~LocalHostObject() { kinoko_sqplus_object_destroy(&storage); }
+    LocalHostObject(const LocalHostObject&) = delete;
+    LocalHostObject& operator=(const LocalHostObject&) = delete;
+};
 
 inline int32_t address(const void* pointer) noexcept {
     return static_cast<int32_t>(reinterpret_cast<uintptr_t>(pointer));
@@ -78,9 +89,8 @@ public:
         write(incoming);
         return incoming._type;
     }
-    int32_t payload_address() const noexcept {
-        return address(record_.bytes(&ObjectStorage::value));
-    }
+    void* payload() const noexcept { return record_.bytes(&ObjectStorage::value); }
+    int32_t payload_address() const noexcept { return address(payload()); }
 private:
     kinoko::native::RecordView<ObjectStorage> record_;
 };

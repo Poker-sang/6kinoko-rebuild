@@ -8,9 +8,6 @@
 namespace {
 using namespace kinoko::script;
 using namespace kinoko::script::binding;
-template<class Function> void* entry(Function function) {
-    return reinterpret_cast<void*>(function);
-}
 // Native input callbacks borrow the actual manager pointer.
 KinokoInputManager* input_receiver(void* self) { return static_cast<KinokoInputManager*>(self); }
 int32_t save_config(void* self, const char* path) { return kinoko_input_save_config(input_receiver(self), path); }
@@ -24,13 +21,12 @@ int32_t wait_assignment(void* self, int32_t device, int32_t field) {
 int32_t get_assignment(void* self, int32_t device, int32_t field) {
     return kinoko_input_get_assignment(input_receiver(self), device, field);
 }
-struct InputMethod { const char* name; void* target; SQFUNCTION wrapper; };
-const InputMethod methods[] = {
-    {"Save", entry(save_config), kinoko_input_save_entry},
-    {"Load", entry(load_config), kinoko_input_save_entry},
-    {"SetAssign", entry(set_assignment), kinoko_input_assign_entry},
-    {"WaitAssign", entry(wait_assignment), kinoko_input_wait_entry},
-    {"GetAssign", entry(get_assignment), kinoko_input_get_entry},
+const NativeMethod methods[] = {
+    {"Save", save_config, kinoko_input_save_entry},
+    {"Load", load_config, kinoko_input_save_entry},
+    {"SetAssign", set_assignment, kinoko_input_assign_entry},
+    {"WaitAssign", wait_assignment, kinoko_input_wait_entry},
+    {"GetAssign", get_assignment, kinoko_input_get_entry},
 };
 struct Field { const char* name; int32_t offset; bool boolean; };
 // Original 46D950 order: s0 follows s9; button/key names intentionally alias.
@@ -91,34 +87,39 @@ void construct_input_class(ClassBindingStorage& state) {
     kinoko_sqplus_object_assign(&state.klass, &temporary);
     kinoko_sqplus_object_destroy(&temporary);
 }
-} // namespace
-
-extern "C" int32_t kinoko_register_input_class(void) {
-    ObjectStorage root{}, temporary{};
-    ClassBindingStorage state{};
-    kinoko_sqplus_object_copy_construct(&root, kinoko_sqplus_root_object());
-    construct_input_class(state);
+bool bind_input_members(ClassBindingStorage& state) {
     auto* vm = state.vm;
     for (const auto& method : methods) {
+        StackTop stack(vm);
         ObjectView(&state.klass).push(vm);
-        sq_pushstring(vm, method.name, -1);
-        std::memcpy(sq_newuserdata(vm, sizeof method.target), &method.target, sizeof method.target);
-        sq_newclosure(vm, method.wrapper, 1);
-        sq_newslot(vm, -3, SQFalse);
-        sq_pop(vm, 1);
+        if (!bind_method(vm, method.name, method.target, method.wrapper)) return false;
     }
     auto* descriptor = kinoko_input_binding_type();
     for (const auto& field : fields) {
         auto bind = field.boolean ? kinoko_sqplus_bind_boolean : kinoko_sqplus_bind_integer;
-        bind(reinterpret_cast<int32_t*>(&state.klass), descriptor, field.offset, const_cast<char*>(field.name), 0);
+        if (!bind(&state.klass, descriptor, field.offset, field.name, 0)) return false;
     }
-    kinoko_sqplus_object_assign(const_cast<void*>(kinoko_input_script_symbols()->input_class),
-        kinoko_sqplus_object_get_value(&root, &temporary, "Input"));
-    kinoko_sqplus_object_destroy(&temporary);
+    return true;
+}
+} // namespace
+
+extern "C" int32_t kinoko_register_input_class(void) {
+    if (!current_vm()) return 0;
+    ObjectStorage root{};
+    ClassBindingStorage state{};
+    kinoko_sqplus_object_copy_construct(&root, kinoko_sqplus_root_object());
+    construct_input_class(state);
+    const bool bound = bind_input_members(state);
+    if (bound) {
+        LocalHostObject temporary;
+        kinoko_sqplus_object_assign(kinoko_input_script_symbols()->input_class,
+            kinoko_sqplus_object_get_value(&root, &temporary.storage, "Input"));
+    }
     kinoko_sqplus_object_destroy(&state.methods);
     kinoko_sqplus_object_destroy(&state.members);
     kinoko_sqplus_object_destroy(&state.klass);
-    return address(kinoko_sqplus_object_destroy(&root));
+    const auto result = kinoko_sqplus_object_destroy(&root);
+    return bound ? address(result) : 0;
 }
 
 // Original 46E6F0 receives the 0x513CC0 CInputManager in ECX. The host

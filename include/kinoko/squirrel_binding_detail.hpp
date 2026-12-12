@@ -27,6 +27,16 @@ static_assert(offsetof(ClassBindingStorage, methods) == 36);
 struct Method { void* function; int32_t receiver_offset; };
 static_assert(sizeof(Method) == 8);
 
+struct NativeMethod {
+    const char* name;
+    void* target;
+    SQFUNCTION wrapper;
+
+    template<class Function>
+    NativeMethod(const char* name, Function target, SQFUNCTION wrapper)
+        : name(name), target(reinterpret_cast<void*>(target)), wrapper(wrapper) {}
+};
+
 template<class T> T load(const void* data) noexcept {
     T result;
     std::memcpy(&result, data, sizeof(result));
@@ -39,6 +49,22 @@ template<class T> void store(void* data, const T& value) noexcept {
 template<class T> void store(int32_t data, const T& value) noexcept {
     store(pointer(data), value);
 }
+
+// The caller pushes the receiver under a StackTop guard. Global, input and
+// camera callbacks capture a pointer. Actor callbacks capture a full Method.
+template<class Payload>
+bool bind_method(SQVM* vm, const char* name, const Payload& payload, SQFUNCTION wrapper,
+                 SQBool static_slot = SQFalse) {
+    const auto type = sq_gettype(vm, -1);
+    if (type != OT_CLASS && type != OT_TABLE) return false;
+    sq_pushstring(vm, name, -1);
+    auto* data = sq_newuserdata(vm, sizeof(payload));
+    if (!data) return false;
+    store(data, payload);
+    sq_newclosure(vm, wrapper, 1);
+    return SQ_SUCCEEDED(sq_newslot(vm, -3, static_slot));
+}
+
 inline HSQUIRRELVM current_vm() noexcept { return reinterpret_cast<HSQUIRRELVM>(kinoko_primary_vm); }
 inline int32_t add_address(int32_t base, int32_t offset) noexcept {
     return static_cast<int32_t>(static_cast<uint32_t>(base) + static_cast<uint32_t>(offset));

@@ -253,13 +253,7 @@ int32_t kinoko_host_clear_sound(void) {
 }
 
 namespace {
-struct RootBindingObject {
-    kinoko::script::ObjectStorage storage{};
-    RootBindingObject() { kinoko_sqplus_object_initialize(&storage); }
-    ~RootBindingObject() { kinoko_sqplus_object_destroy(&storage); }
-    RootBindingObject(const RootBindingObject&) = delete;
-    RootBindingObject& operator=(const RootBindingObject&) = delete;
-};
+using kinoko::script::LocalHostObject;
 
 void trace_integer_type(const char* label) {
     kinoko_trace_i32(label, *kinoko_native_binding_type(0));
@@ -269,7 +263,7 @@ int32_t kinoko_install_root_integer_delegate(void* object) {
     trace_integer_type("470d00:enter-g582");
     int32_t result;
     {
-        RootBindingObject delegate;
+        LocalHostObject delegate;
         auto* binding = &delegate.storage;
         kinoko_sqplus_object_get_delegate(object, binding);
         trace_integer_type("470d00:after-4aa210-g582");
@@ -278,7 +272,7 @@ int32_t kinoko_install_root_integer_delegate(void* object) {
         if (!kinoko_sqplus_object_exists(binding, "_set")) {
             trace_integer_type("470d00:after-4aa1a0-g582");
             {
-                RootBindingObject table;
+                LocalHostObject table;
                 kinoko_sqplus_object_new_table(&table.storage);
                 trace_integer_type("470d00:after-4a91c0-g582");
                 kinoko_sqplus_object_assign(binding, &table.storage);
@@ -286,7 +280,7 @@ int32_t kinoko_install_root_integer_delegate(void* object) {
             }
             trace_integer_type("470d00:after-first-dtor-g582");
             const auto bind = [binding](void* method, const char* name, const char* mask, const char* trace) {
-                RootBindingObject function;
+                LocalHostObject function;
                 kinoko_sqplus_bind_object_function(&function.storage, binding, method, name, mask);
                 trace_integer_type(trace);
             };

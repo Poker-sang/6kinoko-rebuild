@@ -7,34 +7,29 @@
 #include "kinoko/script_callbacks.h"
 #include "kinoko/actor_manager.h"
 
-
 namespace {
 using namespace kinoko::script;
 using namespace kinoko::script::binding;
-template<class Function> int32_t entry(Function function) {
-    return static_cast<int32_t>(reinterpret_cast<intptr_t>(function));
-}
-struct ActorMethod { const char* name; int32_t target; int32_t wrapper; };
 enum class FieldKind { Integer, Float, Boolean };
 struct ActorField { const char* name; int32_t offset; FieldKind kind; int32_t flags; };
 // Original 460E00 registration order and storage offsets. In particular,
 // isActive/isStatic share one byte; InterrputCollisionCallback is not a typo here.
-const ActorMethod methods[] = {
-    {"Release", entry(&kinoko_actor_release), entry(&kinoko_sqplus_void_method)},
-    {"Reset", entry(&kinoko_actor_reset_method), entry(&kinoko_sqplus_void_method)},
-    {"SetUpdateFunction", entry(&kinoko_actor_set_update_callback), entry(&kinoko_sqplus_object_method)},
-    {"SetCollisionCallbackFunction", entry(&kinoko_actor_set_collision_callback), entry(&kinoko_sqplus_object_method)},
-    {"InterrputCollisionCallback", entry(&kinoko_actor_interrupt_collision), entry(&kinoko_sqplus_void_method)},
-    {"SetTake", entry(&kinoko_actor_set_take_method), entry(&kinoko_sqplus_integer_method)},
-    {"SetStep", entry(&kinoko_actor_set_step_method), entry(&kinoko_sqplus_object_method)},
-    {"SetChipFlag", entry(&kinoko_actor_set_chip_flags), entry(&kinoko_sqplus_integer_method)},
-    {"SetChipBoundType", entry(&kinoko_actor_set_chip_bound_type), entry(&kinoko_sqplus_integer_method)},
-    {"GetChipID", entry(&kinoko_actor_get_chip_id), entry(&kinoko_sqplus_integer_method)},
-    {"GetChipFlag", entry(&kinoko_actor_get_chip_flags), entry(&kinoko_sqplus_integer_result_method)},
-    {"IsExistChip", entry(&kinoko_actor_has_chip), entry(&kinoko_sqplus_rectangle_method)},
-    {"ResetPriority", entry(&kinoko_actor_reset_priority_method), entry(&kinoko_sqplus_integer_method)},
-    {"SyncAnimation", entry(&kinoko_actor_sync_animation), entry(&kinoko_sqplus_object_method)},
-    {"Move", entry(&kinoko_method_actor_move), entry(&kinoko_sqplus_move_method)},
+const NativeMethod methods[] = {
+    {"Release", kinoko_actor_release, kinoko_sqplus_void_method},
+    {"Reset", kinoko_actor_reset_method, kinoko_sqplus_void_method},
+    {"SetUpdateFunction", kinoko_actor_set_update_callback, kinoko_sqplus_object_method},
+    {"SetCollisionCallbackFunction", kinoko_actor_set_collision_callback, kinoko_sqplus_object_method},
+    {"InterrputCollisionCallback", kinoko_actor_interrupt_collision, kinoko_sqplus_void_method},
+    {"SetTake", kinoko_actor_set_take_method, kinoko_sqplus_integer_method},
+    {"SetStep", kinoko_actor_set_step_method, kinoko_sqplus_object_method},
+    {"SetChipFlag", kinoko_actor_set_chip_flags, kinoko_sqplus_integer_method},
+    {"SetChipBoundType", kinoko_actor_set_chip_bound_type, kinoko_sqplus_integer_method},
+    {"GetChipID", kinoko_actor_get_chip_id, kinoko_sqplus_integer_method},
+    {"GetChipFlag", kinoko_actor_get_chip_flags, kinoko_sqplus_integer_result_method},
+    {"IsExistChip", kinoko_actor_has_chip, kinoko_sqplus_rectangle_method},
+    {"ResetPriority", kinoko_actor_reset_priority_method, kinoko_sqplus_integer_method},
+    {"SyncAnimation", kinoko_actor_sync_animation, kinoko_sqplus_object_method},
+    {"Move", kinoko_method_actor_move, kinoko_sqplus_move_method},
 };
 constexpr ActorField fields[] = {
     {"timeTotal", offsetof(kinoko::actor::ActorRecord, take_duration), FieldKind::Integer, 0},
@@ -91,26 +86,33 @@ constexpr ActorField fields[] = {
 } // namespace
 
 extern "C" int32_t kinoko_actor_register_script_class(void) {
-    int32_t actor[3]{};
-    kinoko_sqplus_define_actor_class(actor, "Actor", 0);
-    kinoko_sqplus_object_assign(kinoko_actor_class_object(), (const void *)(actor));
-    for (const auto& method : methods)
-        kinoko_sqplus_register_actor_method(kinoko_actor_default_vm(), actor, method.name, (void *)(intptr_t)(method.target), (void *)(intptr_t)(method.wrapper), 0);
+    auto* vm = kinoko_actor_default_vm();
+    if (!vm) return 0;
+    LocalHostObject actor;
+    kinoko_sqplus_define_actor_class(&actor.storage, "Actor", nullptr);
+    if (actor.storage.value._type != OT_CLASS) return 0;
+    for (const auto& method : methods) {
+        if (!kinoko_sqplus_register_actor_method(vm, &actor.storage, method.name,
+                                                method.target, method.wrapper, 0))
+            return 0;
+    }
     auto* descriptor = kinoko_native_binding_type(-1);
     for (const auto& field : fields) {
         auto bind = field.kind == FieldKind::Integer ? kinoko_sqplus_bind_integer :
             field.kind == FieldKind::Float ? kinoko_sqplus_bind_float : kinoko_sqplus_bind_boolean;
-        bind(actor, descriptor, field.offset, const_cast<char*>(field.name), field.flags);
+        if (!bind(&actor.storage, descriptor, field.offset, field.name, field.flags)) return 0;
     }
-    // Construct OT_NULL explicitly; zero-filled object storage is not OT_NULL.
-    int32_t null_object[3]{}, key[3]{};
-    kinoko_sqplus_object_initialize((void *)(null_object));
-    kinoko_sqplus_object_assign(kinoko_actor_step_key(), kinoko_sqplus_new_string((void *)(key), (const char *)("step")));
-    (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(key)));
-    kinoko_sqplus_object_assign(kinoko_actor_user_key(), kinoko_sqplus_new_string((void *)(key), (const char *)("user")));
-    (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(key)));
-    kinoko_sqplus_object_raw_set_object(kinoko_actor_class_object(), kinoko_actor_step_key(), (const void *)(null_object));
-    kinoko_sqplus_object_raw_set_object(kinoko_actor_class_object(), kinoko_actor_user_key(), (const void *)(null_object));
-    (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(null_object)));
-    return (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(actor)));
+    LocalHostObject empty;
+    const auto make_key = [](void* destination, const char* name) {
+        LocalHostObject key;
+        kinoko_sqplus_object_assign(destination, kinoko_sqplus_new_string(&key.storage, name));
+    };
+    make_key(kinoko_actor_step_key(), "step");
+    make_key(kinoko_actor_user_key(), "user");
+    if (!kinoko_sqplus_object_raw_set_object(&actor.storage, kinoko_actor_step_key(), &empty.storage) ||
+        !kinoko_sqplus_object_raw_set_object(&actor.storage, kinoko_actor_user_key(), &empty.storage))
+        return 0;
+    kinoko_sqplus_object_assign(kinoko_actor_class_object(), &actor.storage);
+    // Preserve the legacy destructor result at the integer ABI boundary.
+    return ObjectView(&actor.storage).payload_address();
 }

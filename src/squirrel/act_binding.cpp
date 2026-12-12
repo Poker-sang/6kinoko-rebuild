@@ -735,33 +735,32 @@ int32_t kinoko_publish_acting_player_class(SQVM* vm, void* root_object) {
         if (!klass.create()) return 0;
         kinoko::script::ObjectStorage object{vm, kinoko_borrowed_object(klass.value[0], klass.value[1])};
         const auto method = [&](const char* name, auto target, int32_t (*wrapper)(SQVM*)) {
-            kinoko_sqplus_register_actor_method(vm, reinterpret_cast<int32_t*>(&object), name,
-                reinterpret_cast<void*>(target), reinterpret_cast<void*>(wrapper), 0);
+            return kinoko_sqplus_register_actor_method(vm, &object, name, reinterpret_cast<void*>(target), wrapper, 0);
         };
-        method("SetCurrentTime", kinoko_act_set_current_time, kinoko_sqrat_call_integer1);
-        method("IncrementFrame", kinoko_act_increment_frame, kinoko_sqrat_call_integer0);
-        method("GetCurrentTime", kinoko_act_get_current_time, kinoko_sqrat_call_integer0);
-        method("GetCurrentFrame", kinoko_act_get_current_frame, kinoko_sqrat_call_integer0);
-        method("BeginStage", kinoko_method_begin_stage, kinoko_sqrat_call_integer1);
-        method("EndStage", kinoko_act_end_stage, kinoko_sqrat_call_integer0);
-        if (!bind_native(vm, klass.value, "CreateLayer2D", create_layer_native<false>) ||
+        if (!method("SetCurrentTime", kinoko_act_set_current_time, kinoko_sqrat_call_integer1) ||
+            !method("IncrementFrame", kinoko_act_increment_frame, kinoko_sqrat_call_integer0) ||
+            !method("GetCurrentTime", kinoko_act_get_current_time, kinoko_sqrat_call_integer0) ||
+            !method("GetCurrentFrame", kinoko_act_get_current_frame, kinoko_sqrat_call_integer0) ||
+            !method("BeginStage", kinoko_method_begin_stage, kinoko_sqrat_call_integer1) ||
+            !method("EndStage", kinoko_act_end_stage, kinoko_sqrat_call_integer0) ||
+            !bind_native(vm, klass.value, "CreateLayer2D", create_layer_native<false>) ||
             !bind_native(vm, klass.value, "CreateLayerString", create_layer_native<true>) ||
             !bind_native(vm, klass.value, "GetLayerOrder", get_layer_order_native) ||
             !bind_native(vm, klass.value, "SwapLayer", swap_layers_native))
             return 0;
-        method("BitBlt", kinoko_method_act_bitblt, kinoko_native_draw_member_callback);
-        if (!bind_native(vm, klass.value, "SetRenderTarget", set_render_target_native) ||
+        if (!method("BitBlt", kinoko_method_act_bitblt, kinoko_native_draw_member_callback) ||
+            !bind_native(vm, klass.value, "SetRenderTarget", set_render_target_native) ||
             !bind_native(vm, klass.value, "FindFirstFile", find_first_native) ||
             !bind_native(vm, klass.value, "FindNextFile", find_by_id_native<FindOperation::Next>) ||
             !bind_native(vm, klass.value, "FindClose", find_by_id_native<FindOperation::Close>) ||
             !bind_native(vm, klass.value, "GetFindFileName", find_by_id_native<FindOperation::Name>))
             return 0;
-        method("timeGetTime", timeGetTime, kinoko_sqrat_call_integer0);
-        method("Sleep", kinoko_act_sleep, kinoko_native_integer_member_callback);
-        method("SleepTo", kinoko_act_sleep_to, kinoko_native_integer_member_callback);
-        method("Suspend", kinoko_act_suspend, kinoko_native_nullary_member_callback);
-        method("Resume", kinoko_act_resume, kinoko_native_nullary_member_callback);
-        if (!kinoko_publish_acting_player_properties(vm, klass.value) || !klass.publish())
+        if (!method("timeGetTime", timeGetTime, kinoko_sqrat_call_integer0) ||
+            !method("Sleep", kinoko_act_sleep, kinoko_native_integer_member_callback) ||
+            !method("SleepTo", kinoko_act_sleep_to, kinoko_native_integer_member_callback) ||
+            !method("Suspend", kinoko_act_suspend, kinoko_native_nullary_member_callback) ||
+            !method("Resume", kinoko_act_resume, kinoko_native_nullary_member_callback) ||
+            !kinoko_publish_acting_player_properties(vm, klass.value) || !klass.publish())
             return 0;
     }
     // This cache borrows its class from the root, unlike C2DLayout's owned slot.

@@ -45,11 +45,11 @@ extern "C" void* kinoko_squirrel_object_destroy(void* object, SQVM* vm_address, 
         destination.reset();
         kinoko_trace("4a9d70:after-clear");
     }
-    return reinterpret_cast<void*>(static_cast<uintptr_t>(destination.payload_address()));
+    return destination.payload();
 }
 
 extern "C" void* __fastcall kinoko_squirrel_object_delete(void* object, void*, int32_t flags) {
-    (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(intptr_t)(object)));
+    kinoko_sqplus_object_destroy(object);
     if (flags & 1) kinoko_host_free_allocation(static_cast<int32_t*>(object));
     return object;
 }
