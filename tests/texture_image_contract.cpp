@@ -1,5 +1,8 @@
 #define CINTERFACE
 #include "kinoko/texture_image.h"
+#include "kinoko/texture_store.h"
+#include "kinoko/string_font.h"
+#include "kinoko/string_font_renderer_records.hpp"
 #include "kinoko/bitmap.h"
 #include "kinoko/graphics_device.h"
 #include "kinoko/critical_section.h"
@@ -13,7 +16,7 @@
 struct Texture { IDirect3DTexture9Vtbl* methods; };
 static IDirect3DTexture9Vtbl methods{};
 static Texture texture{&methods};
-static uint8_t surface[64];
+alignas(uint32_t) static uint8_t surface[64];
 static uint8_t depth=32;
 static HRESULT create_result=S_OK, lock_result=S_OK, unlock_result=E_FAIL;
 static bool invalid_surface, missing, valid=true;
@@ -31,9 +34,32 @@ static HRESULT WINAPI unlock_texture(IDirect3DTexture9*,UINT level) {
     valid=valid && level==0; ++unlocks;return unlock_result; // original ignores this status
 }
 static ULONG WINAPI release_texture(IDirect3DTexture9*) { ++releases;return 0; }
+static std::vector<uint32_t> atlas;
+static HRESULT WINAPI describe_atlas(IDirect3DTexture9*,UINT level,D3DSURFACE_DESC* out) {
+    valid = valid && level == 0;
+    out->Format = D3DFMT_A8R8G8B8;
+    out->Width = allocated_width;
+    out->Height = allocated_height;
+    return S_OK;
+}
+static HRESULT WINAPI lock_atlas(IDirect3DTexture9*,UINT level,D3DLOCKED_RECT* out,const RECT* rect,DWORD flags) {
+    valid = valid && level == 0 && !flags && kinoko_graphics_lock.native.RecursionCount == 1;
+    if (rect) {
+        valid = valid && rect->left == 1 && rect->top == 0 && rect->right == 3 && rect->bottom == 2;
+        out->pBits = invalid_surface ? nullptr : surface;
+        out->Pitch = 20;
+    } else {
+        out->pBits = atlas.data();
+        out->Pitch = 513 * sizeof(uint32_t);
+    }
+    return lock_result;
+}
 extern "C" {
 KinokoGraphics kinoko_graphics{};
 KinokoCriticalSection kinoko_graphics_lock{};
+char* kinoko_game_window_slot{};
+KinokoTextureSlot kinoko_texture_slots[KINOKO_TEXTURE_CAPACITY]{};
+int32_t kinoko_texture_register(IDirect3DBaseTexture9*,uint32_t,uint32_t) { return 0; }
 void kinoko_trace(const char*) {}
 void kinoko_trace_i32(const char*,int32_t) {}
 void kinoko_trace_hresult(const char*,long) {}
@@ -140,6 +166,35 @@ int main() {
     missing=true;const auto old_creates=creates;
     CHECK(kinoko_texture_load_image("missing.bmp",&result,nullptr,nullptr)==D3DERR_INVALIDCALL);
     CHECK(kinoko_texture_load_image("x",&result,nullptr,nullptr)==D3DERR_INVALIDCALL && creates==old_creates);
+
+    methods.LockRect = lock_atlas;
+    methods.GetLevelDesc = describe_atlas;
+    kinoko::text::FontRendererRecord renderer{};
+    kinoko_string_font_construct(&renderer);
+    renderer.edge = 1;
+    create_result = S_OK;
+    old_unlocks = unlocks;
+    old_releases = releases;
+    atlas.assign(513 * 512, 0xcccccccc);
+    CHECK(!kinoko_string_font_texture(&renderer)); // registration refused
+    CHECK(unlocks == old_unlocks + 1 && releases == old_releases + 1);
+    CHECK(atlas[512] == 0xcccccccc && atlas[513 * 512 - 2] == 0 && atlas.back() == 0xcccccccc);
+
+    // An empty outlined glyph occupies one transparent pixel, even on a padded row.
+    allocated_width = 3;
+    allocated_height = 2;
+    kinoko_texture_slots[1].texture = reinterpret_cast<IDirect3DBaseTexture9*>(&texture);
+    std::memset(surface, 0xcc, sizeof(surface));
+    int32_t w = 0, h = 0;
+    kinoko_string_font_upload(&renderer, 1, "", 1, 0, &w, &h);
+    CHECK(w == 1 && h == 1 && surface[3] == 0 && surface[4] == 0xcc);
+    CHECK(!renderer.output && !renderer.destination && unlocks == old_unlocks + 2);
+    invalid_surface = true;
+    kinoko_string_font_upload(&renderer, 1, "", 1, 0, &w, &h);
+    CHECK(!w && !h && unlocks == old_unlocks + 3);
+    kinoko_string_font_upload(&renderer, 1, "", -1, 0, &w, &h);
+    CHECK(unlocks == old_unlocks + 3);
+    kinoko_string_font_destroy_pixels(&renderer);
     CHECK(valid && kinoko_graphics_lock.native.RecursionCount==0);
     DeleteCriticalSection(&kinoko_graphics_lock.native);
     std::puts("PASS: typed image upload, raw row strides, square caps, COM transfer and failure cleanup");

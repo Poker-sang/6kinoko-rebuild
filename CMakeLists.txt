@@ -536,8 +536,10 @@ add_executable(kinoko_texture_binding_contract tests/texture_binding_contract.cp
 target_include_directories(kinoko_texture_binding_contract PRIVATE include)
 add_asset_free_test(texture_binding_contract kinoko_texture_binding_contract)
 
-add_executable(kinoko_texture_image_contract tests/texture_image_contract.cpp src/reconstructed/texture_image.cpp)
+add_executable(kinoko_texture_image_contract tests/texture_image_contract.cpp
+    src/reconstructed/texture_image.cpp src/reconstructed/string_font.cpp)
 target_include_directories(kinoko_texture_image_contract PRIVATE include)
+target_link_libraries(kinoko_texture_image_contract PRIVATE user32 gdi32)
 add_asset_free_test(texture_image_contract kinoko_texture_image_contract)
 
 add_executable(kinoko_bitmap_contract tests/bitmap_contract.cpp src/reconstructed/bitmap.cpp)
