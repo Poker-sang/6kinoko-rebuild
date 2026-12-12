@@ -42,7 +42,7 @@ struct Layer {
     KinokoActLayer *get() { return reinterpret_cast<KinokoActLayer *>(this); }
     ~Layer() { kinoko_act_array_destroy(&prefix.children); }
 };
-int main() {
+static void check_associations() {
     std::array<void *, 7> table{};
     table[6] = reinterpret_cast<void *>(set_resource);
     Layer child(20, 10, table.data()), first(10, -7, table.data()),
@@ -138,5 +138,10 @@ int main() {
     CHECK(child.prefix.parent == self.get());
     CHECK(first.prefix.children.storage->size() == 1);
     CHECK((*first.prefix.children.storage)[0] == second_child.get());
+}
+
+int main() {
+    check_associations();
     std::puts("PASS: fresh parent resolution, first duplicate IDs, missing references, ordered virtual resource calls, untouched layout tail");
+    return EXIT_SUCCESS;
 }
