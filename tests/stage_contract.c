@@ -5938,6 +5938,15 @@ static int test_layout_secondary_lifetime(void) {
 #include "map_lazy_binding_contract.h"
 #include "collision_lifecycle_contract.h"
 
+static SQInteger clear_test_placements(HSQUIRRELVM vm) {
+    SQUserPointer capture = NULL;
+    if (SQ_FAILED(sq_getuserpointer(vm, -1, &capture)) || !capture)
+        return sq_throwerror(vm, "missing placement span");
+    int32_t* span = capture;
+    span[1] = span[0];
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--collision-lifecycle") == 0)
         return test_collision_lifecycle();
@@ -6358,6 +6367,16 @@ int main(int argc, char **argv) {
         CHECK(*(int32_t *)(intptr_t)(map_state + 56) == -1);
         CHECK(execute_source(vm, root + 2, "eventProbe.Release();"));
         CHECK(kinoko_actor_manager_refresh((KinokoActorManager *)(intptr_t)(manager)) == 5);
+        const int32_t span[2] = {OT_USERPOINTER, PTR(layout + 66)};
+        CHECK(kinoko_sqrat_set_native_closure(kinoko_vm(vm), root + 2, "ClearTestPlacements",
+            (void *)(intptr_t)clear_test_placements, span, 1));
+        CHECK(execute_source(vm, root + 2,
+            "eventCalls <- 0;\n"
+            "function ShrinkEvent(id, x1, y1, x2, y2) { ++eventCalls; ClearTestPlacements(); }\n"
+            "CreateEvent(\"en\", ShrinkEvent, this);\n"
+            "if (eventCalls != 1) throw \"event count after clear\";"));
+        CHECK(layout[67] == layout[66] && sq_gettop(kinoko_vm(vm)) == top);
+        layout[67] = PTR(records + 2);
     }
     {
         int32_t (*many)[8] = (int32_t (*)[8])calloc(600, 32);

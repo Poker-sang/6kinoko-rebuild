@@ -13,7 +13,6 @@ extern "C" void kinoko_trace_i32(const char *label, int32_t value);
 
 namespace {
 using namespace kinoko::map;
-using kinoko::legacy::address;
 using kinoko::legacy::load;
 using kinoko::script::ObjectStorage;
 
@@ -23,9 +22,9 @@ class InitCallback final {
     ObjectStorage object_{};
 public:
     InitCallback(const KinokoSquirrelObject *environment, const char *name) {
-        kinoko_sqplus_object_get_value((void *)(environment), (void *)(&object_), name);
+        kinoko_sqplus_object_get_value(environment, &object_, name);
     }
-    ~InitCallback() { (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(&object_))); }
+    ~InitCallback() { kinoko_sqplus_object_destroy(&object_); }
     InitCallback(const InitCallback&) = delete;
     InitCallback& operator=(const InitCallback&) = delete;
     bool is_closure() const { return object_.value._type == OT_CLOSURE; }
@@ -58,14 +57,16 @@ extern "C" int32_t kinoko_map_create_actors(KinokoActorManager *manager,
     int32_t created = 0;
     kinoko_trace_i32("actor:map-records", count);
     for (int32_t index = 0; index < count; ++index) {
-        const PlacementView record(placement_at(layout, index));
-        const auto id = record.get(&Placement::chip_id);
+        const auto* slot = placement_at(layout, index);
+        if (!slot) break;
+        const auto record = load<Placement>(slot);
+        const auto id = record.chip_id;
         char name[256];
         sprintf_s(name, sizeof(name), "Init%04x", static_cast<unsigned int>(id));
         InitCallback callback(environment, name);
         if (!callback.is_closure()) continue;
-        float x = static_cast<float>(record.get(&Placement::left));
-        float y = static_cast<float>(record.get(&Placement::top));
+        float x = static_cast<float>(record.left);
+        float y = static_cast<float>(record.top);
         const unsigned char *initialization_data = nullptr;
         auto *chip = kinoko_mcd_find_chip(kinoko_map_layer_chip_data(layout), id);
         if (chip) {
@@ -97,9 +98,11 @@ extern "C" int32_t kinoko_map_create_events(KinokoMapManager *manager, SQVM *vm,
     const int32_t count = placement_count(layout);
     int32_t completed = 0;
     for (int32_t index = 0; index < count; ++index) {
-        const PlacementView record(placement_at(layout, index));
-        const auto id = record.get(&Placement::chip_id);
-        const auto left = record.get(&Placement::left), top = record.get(&Placement::top);
+        const auto* slot = placement_at(layout, index);
+        if (!slot) break;
+        const auto record = load<Placement>(slot);
+        const auto id = record.chip_id;
+        const auto left = record.left, top = record.top;
         auto *chip = kinoko_mcd_find_chip(kinoko_map_layer_chip_data(layout), id);
         // Retain R136's defined failure for malformed records; do not invent
         // bounds from the original decompiler's uninitialized temporaries.
