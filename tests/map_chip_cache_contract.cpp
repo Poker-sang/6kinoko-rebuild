@@ -1,4 +1,4 @@
-// Compile-only handoff: no game or local contract execution by the agent.
+// In-memory cache and clone contract with synthetic resources and no device.
 #include "kinoko/map_chip_cache.hpp"
 #include "kinoko/act_host.h"
 #include "kinoko/map_render.h"

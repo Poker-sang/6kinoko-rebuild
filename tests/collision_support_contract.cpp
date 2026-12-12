@@ -162,6 +162,20 @@ int main() {
     CHECK(!kinoko_map_collision_append(fixture.collision(), &invalid_count, chip.bytes, pair, 0));
     CHECK(invalid_count == -1 && fixture.state.hits.begin == hits.begin && fixture.state.hits.end == hits.end);
     CHECK(hits.begin[0].layout == &pair[0] && hits.begin[1].layout == &pair[1]);
+    // A shifted view must not be used as the base of its owner's allocation.
+    fixture.state.hits.begin = hits.begin + 1;
+    CHECK(!kinoko_native_buffer_ensure(&fixture.state.hits, sizeof(*hits.begin)));
+    CHECK(fixture.state.hits.begin == hits.begin + 1 && fixture.state.hits.end == hits.end);
+    fixture.state.hits = hits;
+    // A larger request cannot make an out-of-range logical end valid.
+    CHECK(kinoko_native_buffer_resize(&fixture.state.hits, sizeof(*hits.begin)));
+    auto& buffer = fixture.state.hits;
+    const auto valid = buffer;
+    buffer.end = reinterpret_cast<KinokoCollisionRecord*>(
+        reinterpret_cast<uintptr_t>(buffer.begin) + 2 * sizeof(*buffer.begin));
+    CHECK(!kinoko_native_buffer_ensure(&buffer, 2 * sizeof(*buffer.begin)));
+    CHECK(buffer.begin == valid.begin && buffer.storage_owner == valid.storage_owner);
+    buffer = valid;
     CHECK(fixture.rider.chip_cache_storage==event_cache);
     kinoko::map::ManagerRecord events{};
     auto* manager = reinterpret_cast<KinokoMapManager*>(&events);

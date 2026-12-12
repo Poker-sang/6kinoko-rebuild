@@ -828,7 +828,7 @@ add_executable(kinoko_map_chip_cache_contract tests/map_chip_cache_contract.cpp
     src/reconstructed/map_chip_cache.cpp src/reconstructed/act_map.cpp
     src/reconstructed/map_layout_lifetime.cpp src/reconstructed/native_buffer.cpp)
 target_include_directories(kinoko_map_chip_cache_contract PRIVATE include)
-add_test(NAME map_chip_cache_contract COMMAND kinoko_map_chip_cache_contract)
+add_asset_free_test(map_chip_cache_contract kinoko_map_chip_cache_contract)
 
 add_executable(kinoko_map_visible_contract tests/map_visible_contract.cpp)
 target_include_directories(kinoko_map_visible_contract PRIVATE include)
