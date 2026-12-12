@@ -87,10 +87,6 @@ struct RootTableStorage {
     ~RootTableStorage() {
         if (owns_value) sq_release(vm, &value);
     }
-    int32_t release() {
-        owns_value = 0;
-        return sq_release(vm, &value);
-    }
 };
 static_assert(sizeof(RootTableStorage) == 20);
 static_assert(offsetof(RootTableStorage, value) == 8);
@@ -113,8 +109,8 @@ void bind_root_mask(int32_t* storage, const char* name,
 int32_t kinoko_register_root_bindings() {
     kinoko_trace("473010:enter");
     const auto* script_root = kinoko_script_initialize_root();
-    kinoko_act_vm = current_vm();
-    if (!script_root || !kinoko_act_vm) return 0;
+    kinoko_act_vm = script_root ? current_vm() : nullptr;
+    if (!kinoko_act_vm) return 0;
     RootTableStorage root(kinoko_act_vm);
     kinoko_register_global_methods(&root);
 
@@ -135,7 +131,8 @@ int32_t kinoko_register_root_bindings() {
     kinoko_register_camera_binding();
     kinoko_register_map_binding();
     kinoko_script_load_file("data/script/class_def.nut", script_root);
-    return root.release();
+    // sq_release reports the last external reference, not registration status.
+    return 1;
 }
 } // namespace
 extern "C" int32_t kinoko_register_root_bindings_entry(void) { return kinoko_register_root_bindings(); }

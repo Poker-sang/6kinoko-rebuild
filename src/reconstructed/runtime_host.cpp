@@ -467,6 +467,11 @@ const KinokoSqplusVmSlots *kinoko_sqplus_vm_slots(void) {
 }
 
 void kinoko_script_release_owned_state(SQSharedState* state) {
+    if (!state) return;
+    // A selected child thread shares the root's lifetime. Release its wrappers
+    // while the VM is live, leaving an unrelated borrowed VM selected.
+    if (kinoko_sq_shared_state(kinoko_act_vm) == state) kinoko_act_vm = nullptr;
+    if (kinoko_sq_shared_state(kinoko_primary_vm) == state) kinoko_sqplus_release_vm_wrappers();
     if (kinoko_primary_shared_state == state) {
         kinoko_active_vm = nullptr;
         kinoko_primary_shared_state = nullptr;
@@ -659,22 +664,18 @@ const KinokoGameObjects *kinoko_game_objects(void) {
     return &objects;
 }
 
-static struct SQVM *game_startup_vm;
-
 void kinoko_game_prepare_scripts(void) {
-    if (!game_startup_vm) game_startup_vm = (struct SQVM *)kinoko_primary_vm;
-    kinoko_trace_i32("469640:vm-before", (int32_t)(intptr_t)kinoko_primary_vm);
+    kinoko_trace_i32("469640:vm-before", kinoko::legacy::address(kinoko_primary_vm));
 }
 
-void kinoko_game_register_scripts(void) {
+int32_t kinoko_game_register_scripts(void) {
     kinoko_trace("469640:sqrat-begin");
     kinoko_trace("469640:before-473010");
-    kinoko_register_root_bindings_entry();
+    const auto registered = kinoko_register_root_bindings_entry();
     kinoko_trace("469640:after-473010");
-    if (kinoko_primary_vm) game_startup_vm = (struct SQVM *)kinoko_primary_vm;
-    else if (game_startup_vm) kinoko_primary_vm = (struct SQVM *)game_startup_vm;
-    kinoko_trace_i32("469640:vm-after-sqrat", (int32_t)(intptr_t)kinoko_primary_vm);
+    kinoko_trace_i32("469640:vm-after-sqrat", kinoko::legacy::address(kinoko_primary_vm));
     kinoko_trace("469640:sqrat-done");
+    return registered;
 }
 
 int32_t kinoko_game_initialize_input(KinokoInputManager *input) {

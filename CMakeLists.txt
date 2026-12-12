@@ -434,7 +434,7 @@ add_executable(kinoko_game_lifecycle_contract tests/game_lifecycle_contract.cpp
     src/reconstructed/game_runtime.cpp)
 target_include_directories(kinoko_game_lifecycle_contract PRIVATE include)
 target_compile_options(kinoko_game_lifecycle_contract PRIVATE /O2)
-add_test(NAME game_lifecycle_contract COMMAND kinoko_game_lifecycle_contract)
+add_asset_free_test(game_lifecycle_contract kinoko_game_lifecycle_contract)
 
 add_executable(kinoko_game_script_contract tests/game_script_contract.cpp)
 target_include_directories(kinoko_game_script_contract PRIVATE include

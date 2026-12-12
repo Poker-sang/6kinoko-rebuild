@@ -5807,9 +5807,14 @@ static int test_owned_states(int at_exit) {
         sq_close(next);
         CHECK(kinoko_sqplus_select_vm(external) & 1);
     }
-    kinoko_sqplus_release_vm_wrappers();
+    void *borrowed_root = kinoko_sqplus_root_object();
+    kinoko_act_vm = external;
     kinoko_sq_release_owned_states();
     check_owned_exit();
+    CHECK(kinoko_primary_vm == external && kinoko_act_vm == external);
+    CHECK(borrowed_root && kinoko_cached_root_slot == borrowed_root);
+    kinoko_act_vm = NULL;
+    kinoko_sqplus_release_vm_wrappers();
     CHECK(!kinoko_stack_vm() && !kinoko_primary_shared_state);
     kinoko_sq_release_owned_states();
     CHECK(!kinoko_sqplus_root_object());
@@ -5818,6 +5823,15 @@ static int test_owned_states(int at_exit) {
     SQInteger value = 0;
     CHECK(SQ_SUCCEEDED(sq_getinteger(external, -1, &value)) && value == 123);
     sq_close(external);
+    /* A selected child belongs to the state being deleted. */
+    CHECK(kinoko_sqplus_select_vm(NULL) & 1);
+    kinoko_act_vm = kinoko_primary_vm;
+    HSQUIRRELVM child = sq_newthread(kinoko_primary_vm, 64);
+    CHECK(child && (kinoko_sqplus_select_vm(child) & 1));
+    CHECK(kinoko_sqplus_root_object());
+    kinoko_sq_release_owned_states();
+    CHECK(!kinoko_primary_vm && !kinoko_act_vm && !kinoko_cached_root_slot);
+    CHECK(!kinoko_stack_vm() && !kinoko_primary_shared_state && !kinoko_newest_shared_state);
     puts("PASS: external VM survives owned-state teardown and repeated cleanup");
     return 0;
 }

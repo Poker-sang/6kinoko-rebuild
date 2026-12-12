@@ -94,7 +94,10 @@ extern "C" void* kinoko_script_initialize_root() noexcept(false) {
     auto source = kinoko_sqplus_root_object();
     kinoko_trace_i32("402aa0:source", address(source));
     kinoko_trace("402aa0:after-4a8cc0");
-    if (!source) return nullptr;
+    if (!source) {
+        kinoko_sqplus_release_vm_wrappers();
+        return nullptr;
+    }
     auto result = kinoko_sqplus_object_assign(kinoko_script_root(), source);
     kinoko_trace("402aa0:done");
     return result;
