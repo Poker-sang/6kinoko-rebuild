@@ -19,20 +19,16 @@ void kinoko_trace_squirrel_name(const char*,int32_t);
 }
 namespace {
 using namespace kinoko::script;
-// Adopt only references transferred through the public by-value ABI. Reverse
-// declaration order releases closure before environment, as in the original.
-struct Reference {
-    KinokoOwnedObjectWords *object;
-    ~Reference() { (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(object))); }
-    Reference(const Reference&)=delete;
-    explicit Reference(KinokoOwnedObjectWords& value):object(&value) {}
+// The by-value ABI and callback temporaries each own an external reference.
+// Declare the environment first so the closure is released first.
+class ScopedReference final {
+    KinokoOwnedObjectWords& object_;
+public:
+    explicit ScopedReference(KinokoOwnedObjectWords& object) : object_(object) {}
+    ~ScopedReference() { kinoko_sqplus_object_destroy(&object_); }
+    ScopedReference(const ScopedReference&) = delete;
+    ScopedReference& operator=(const ScopedReference&) = delete;
 };
-void assign(void* destination,const void* source) {
-    kinoko_sqplus_object_assign((void *)(destination), (const void *)(source));
-}
-void copy(KinokoOwnedObjectWords& destination,const KinokoOwnedObjectWords& source) {
-    kinoko_sqplus_object_copy_construct((void *)(intptr_t)(reinterpret_cast<int32_t*>(&destination)), (const void *)(&source));
-}
 }
 extern "C" int32_t kinoko_script_load_animation(const char* path) {
     char directory[260]{};
@@ -66,11 +62,11 @@ extern "C" int32_t kinoko_script_load_map(const char* path) {
     return static_cast<uint8_t>(result)!=0; // 469856 tests AL, not the complete word.
 }
 extern "C" int32_t kinoko_script_release_map() { return kinoko_game_release_map_state(); }
-extern "C" int32_t kinoko_script_clear_render_layers() { return (int32_t)(intptr_t)kinoko_clear_render_queue(); }
+extern "C" int32_t kinoko_script_clear_render_layers() { return address(kinoko_clear_render_queue()); }
 extern "C" void* kinoko_script_create_render_layer(const char* name) { return kinoko_scene_create_render_layer(name); }
 
 extern "C" int32_t kinoko_script_set_global_update(KinokoOwnedObjectWords closure,KinokoOwnedObjectWords environment) {
-    Reference environment_owner(environment),closure_owner(closure);
+    ScopedReference environment_owner(environment), closure_owner(closure);
     const kinoko::native::RecordView<KinokoScriptCallback> state(kinoko_game_global_callback());
     static volatile LONG trace_count;
     if(InterlockedIncrement(&trace_count)<=8) {
@@ -82,15 +78,15 @@ extern "C" int32_t kinoko_script_set_global_update(KinokoOwnedObjectWords closur
     }
     {
         KinokoScriptCallback replacement{};
-        Reference temporary_environment(replacement.environment),temporary_closure(replacement.closure);
+        ScopedReference temporary_environment(replacement.environment), temporary_closure(replacement.closure);
         if(closure.type==OT_CLOSURE) {
             replacement.vm=kinoko_actor_default_vm();
-            copy(replacement.environment,environment);
-            copy(replacement.closure,closure);
+            kinoko_sqplus_object_copy_construct(&replacement.environment, &environment);
+            kinoko_sqplus_object_copy_construct(&replacement.closure, &closure);
         } else kinoko_game_initialize_callback(&replacement);
         state.set(&KinokoScriptCallback::vm,replacement.vm);
-        assign(state.bytes(&KinokoScriptCallback::environment),&replacement.environment);
-        assign(state.bytes(&KinokoScriptCallback::closure),&replacement.closure);
+        kinoko_sqplus_object_assign(state.bytes(&KinokoScriptCallback::environment), &replacement.environment);
+        kinoko_sqplus_object_assign(state.bytes(&KinokoScriptCallback::closure), &replacement.closure);
     }
     if(trace_count<=8) {
         const auto env=state.get(&KinokoScriptCallback::environment),fn=state.get(&KinokoScriptCallback::closure);
@@ -101,18 +97,18 @@ extern "C" int32_t kinoko_script_set_global_update(KinokoOwnedObjectWords closur
     return 0;
 }
 extern "C" int32_t kinoko_script_set_init(int32_t id,KinokoOwnedObjectWords closure,KinokoOwnedObjectWords environment) {
-    Reference environment_owner(environment),closure_owner(closure);
+    ScopedReference environment_owner(environment), closure_owner(closure);
     int32_t result=0;
     if(closure.type==OT_CLOSURE && environment.type==OT_TABLE) {
         char name[256]; sprintf_s(name,sizeof(name),"Init%04x",static_cast<unsigned>(id));
-        result=kinoko_sqplus_object_raw_set_name((void *)(&environment), name, (const void *)(&closure));
+        result=kinoko_sqplus_object_raw_set_name(&environment, name, &closure);
         kinoko_trace_i32("actor:init-registration-id",id); kinoko_trace_i32("actor:init-registration-result",result);
     }
     return result;
 }
 extern "C" KinokoOwnedObjectWords* kinoko_script_create_actor(KinokoOwnedObjectWords* result,
     KinokoOwnedObjectWords closure,float x,float y,float z,KinokoOwnedObjectWords argument) {
-    Reference argument_owner(argument),closure_owner(closure);
+    ScopedReference argument_owner(argument), closure_owner(closure);
     if(!result) return nullptr;
     auto* manager=kinoko_game_objects()->actors;
     static volatile LONG trace_count;
@@ -128,19 +124,20 @@ extern "C" KinokoOwnedObjectWords* kinoko_script_create_actor(KinokoOwnedObjectW
     // by-value parameters remain alive until after result's reference is acquired.
     auto* actor=kinoko_actor_manager_create(manager,&closure,x,y,z,&argument,nullptr);
     if(trace<=32) kinoko_trace_i32("actor-create:callback-result",address(actor));
-    kinoko_sqplus_object_initialize((void *)(result));
-    if(actor) assign(result,kinoko::actor::ActorView(actor).bytes(&kinoko::actor::ActorRecord::script_object));
+    kinoko_sqplus_object_initialize(result);
+    if (actor) kinoko_sqplus_object_assign(result,
+        kinoko::actor::ActorView(actor).bytes(&kinoko::actor::ActorRecord::script_object));
     return result;
 }
 extern "C" int32_t kinoko_script_create_map_actors(const char* name,KinokoOwnedObjectWords environment) {
-    Reference owner(environment);
+    ScopedReference owner(environment);
     const auto& objects=*kinoko_game_objects();
     auto* layout=kinoko_map_lookup_layout(objects.map,name);
     kinoko_trace_squirrel_name("actor:map-layer",address(name)); kinoko_trace_i32("actor:map-layout",address(layout));
     return layout ? kinoko_map_create_actors(objects.actors,layout,reinterpret_cast<const KinokoSquirrelObject*>(&environment)) : 0;
 }
 extern "C" int32_t kinoko_script_create_event(const char* name,KinokoOwnedObjectWords closure,KinokoOwnedObjectWords environment) {
-    Reference environment_owner(environment),closure_owner(closure);
+    ScopedReference environment_owner(environment), closure_owner(closure);
     return kinoko_map_create_events(kinoko_game_objects()->map,kinoko_actor_default_vm(),name,
         reinterpret_cast<const KinokoSquirrelObject*>(&closure),reinterpret_cast<const KinokoSquirrelObject*>(&environment));
 }

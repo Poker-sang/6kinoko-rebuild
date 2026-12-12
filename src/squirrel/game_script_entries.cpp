@@ -6,10 +6,6 @@
 extern "C" void kinoko_trace_i32(const char*,int32_t);
 namespace {
 using namespace kinoko::script;
-inline auto commit_actor_result = kinoko_push_script_object;
-inline int32_t destroy_object_result(void* object) {
-    return address(kinoko_sqplus_object_destroy(object));
-}
 KinokoOwnedObjectWords transfer(HSQUIRRELVM vm,const HSQOBJECT& borrowed) {
     auto value=borrowed;
     sq_addref(vm,&value);
@@ -25,8 +21,7 @@ extern "C" int32_t kinoko_script_global_update_entry(SQVM* vm) {
     if(!target || !read(vm,3,environment) || !read(vm,2,closure)) return 0;
     // 471CE4 constructs slot 3 first, but passes closure(slot 2) before it.
     const auto env=transfer(vm,environment),fn=transfer(vm,closure);
-    using Function=int32_t (__cdecl *)(KinokoOwnedObjectWords,KinokoOwnedObjectWords);
-    reinterpret_cast<Function>(target)(fn,env);
+    reinterpret_cast<decltype(&kinoko_script_set_global_update)>(target)(fn,env);
     return 0;
 }
 extern "C" int32_t kinoko_script_create_actor_entry(SQVM* vm) {
@@ -45,9 +40,8 @@ extern "C" int32_t kinoko_script_create_actor_entry(SQVM* vm) {
     // Restore owning by-value arguments; the native manager below only borrows.
     const auto arg=transfer(vm,argument),fn=transfer(vm,closure);
     KinokoOwnedObjectWords result{kinoko_squirrel_object_vtable(),OT_NULL,0};
-    using Function=KinokoOwnedObjectWords* (__cdecl *)(KinokoOwnedObjectWords*,KinokoOwnedObjectWords,float,float,float,KinokoOwnedObjectWords);
-    reinterpret_cast<Function>(target)(&result,fn,x,y,z,arg);
-    commit_actor_result(vm, &result);
-    destroy_object_result(&result);
+    reinterpret_cast<decltype(&kinoko_script_create_actor)>(target)(&result,fn,x,y,z,arg);
+    kinoko_push_script_object(vm, &result);
+    kinoko_sqplus_object_destroy(&result);
     return 1;
 }

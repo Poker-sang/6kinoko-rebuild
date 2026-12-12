@@ -441,7 +441,7 @@ target_include_directories(kinoko_game_script_contract PRIVATE include
     "${KINOKO_SQUIRREL2_ROOT}/include" "${KINOKO_SQUIRREL2_ROOT}/squirrel")
 target_link_libraries(kinoko_game_script_contract PRIVATE kinoko_squirrel_cpp_vm kinoko_legacy_abi)
 target_link_options(kinoko_game_script_contract PRIVATE /OPT:REF /OPT:ICF)
-add_test(NAME game_script_contract COMMAND kinoko_game_script_contract)
+add_asset_free_test(game_script_contract kinoko_game_script_contract)
 
 add_executable(kinoko_scene_operations_contract tests/scene_operations_contract.cpp
     src/reconstructed/scene_operations.cpp src/reconstructed/render_queue.cpp)
