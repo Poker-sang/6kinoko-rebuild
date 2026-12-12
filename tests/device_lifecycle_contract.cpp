@@ -27,6 +27,14 @@ static ULONG STDMETHODCALLTYPE release_chain(IDirect3DSwapChain9*) { calls.push_
 static HRESULT STDMETHODCALLTYPE get_chain(IDirect3DDevice9*,UINT,IDirect3DSwapChain9** out) { calls.push_back(4);*out=&chain;return S_OK; }
 static int32_t __fastcall before(KinokoRenderer*,void*) { calls.push_back(1);return 0; }
 static int32_t __fastcall after(KinokoRenderer*,void*) { calls.push_back(5);return 0; }
+static int32_t __fastcall remove_during_reset(KinokoRenderer* self, void*) {
+    calls.push_back(11);
+    auto* next = reinterpret_cast<KinokoDeviceListener*>(&kinoko_renderer);
+    kinoko_remove_device_listener(reinterpret_cast<KinokoDeviceListener*>(self));
+    kinoko_remove_device_listener(next);
+    kinoko_notify_device_listeners(KINOKO_DEVICE_AFTER_RESET);
+    return kinoko_add_device_listener(next);
+}
 static ULONG STDMETHODCALLTYPE release_surface(IDirect3DSurface9*) { calls.push_back(8);return 17; }
 static HRESULT STDMETHODCALLTYPE get_surface(IDirect3DTexture9*,UINT,IDirect3DSurface9** out) { calls.push_back(6);*out=&surface;return S_OK; }
 static HRESULT STDMETHODCALLTYPE bind(IDirect3DDevice9*,DWORD,IDirect3DSurface9*) { calls.push_back(7);return E_FAIL; }
@@ -105,6 +113,23 @@ int main() {
     CHECK(!kinoko_renderer_before_reset(&kinoko_renderer, nullptr));
     CHECK((calls == std::vector<int>{8}));
     kinoko_remove_device_listener(listener);
+
+    // Neither removed listener may run in the nested notification. A newly
+    // registered listener only participates in the following reset.
+    calls.clear();
+    callbacks = {before, after};
+    Callbacks mutating{remove_during_reset, after};
+    KinokoRenderer first{}, last{};
+    first.methods = &mutating;
+    last.methods = &callbacks;
+    auto* survivor = reinterpret_cast<KinokoDeviceListener*>(&last);
+    CHECK(kinoko_add_device_listener(reinterpret_cast<KinokoDeviceListener*>(&first)));
+    CHECK(kinoko_add_device_listener(listener) && kinoko_add_device_listener(survivor));
+    CHECK(!kinoko_graphics_reset() && (calls == std::vector<int>{11,5,1,3}));
+    calls.clear();
+    CHECK(!kinoko_graphics_reset() && (calls == std::vector<int>{1,1,3}));
+    kinoko_remove_device_listener(listener);
+    kinoko_remove_device_listener(survivor);
     DeleteCriticalSection(&kinoko_graphics_lock.native);
     return 0;
 }

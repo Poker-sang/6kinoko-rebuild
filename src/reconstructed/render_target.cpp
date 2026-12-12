@@ -25,6 +25,7 @@ namespace {
 std::set<uint32_t> render_targets;
 std::set<uint32_t> depth_targets;
 std::list<KinokoDeviceListener *> device_listeners;
+unsigned notification_depth = 0;
 // The singleton's ABI keeps the old slot bits between Release and Reset.
 // A failed Reset can be followed by another attempt or by shutdown.
 bool surfaces_released = false;
@@ -82,7 +83,12 @@ extern "C" int32_t __fastcall kinoko_method_create_render_target(KinokoActResour
 }
 
 // 401660/4016E0: insertion order, duplicate suppression and borrowed objects.
-extern "C" void kinoko_initialize_device_listeners(void) { device_listeners.clear(); }
+extern "C" void kinoko_initialize_device_listeners(void) {
+    if (notification_depth)
+        std::fill(device_listeners.begin(), device_listeners.end(), nullptr);
+    else
+        device_listeners.clear();
+}
 extern "C" int32_t kinoko_add_device_listener(KinokoDeviceListener *object) {
     if (!object) return 0;
     GraphicsLock lock;
@@ -96,15 +102,26 @@ extern "C" int32_t kinoko_add_device_listener(KinokoDeviceListener *object) {
 }
 extern "C" void kinoko_remove_device_listener(KinokoDeviceListener *object) {
     GraphicsLock lock;
-    const auto found=std::find(device_listeners.begin(),device_listeners.end(),object);
-    if(found!=device_listeners.end()) device_listeners.erase(found);
+    const auto found = std::find(device_listeners.begin(), device_listeners.end(), object);
+    if (found == device_listeners.end()) return;
+    if (notification_depth) *found = nullptr;
+    else device_listeners.erase(found);
 }
 extern "C" void kinoko_notify_device_listeners(KinokoDeviceEvent event) {
     using Callback=void (__thiscall *)(KinokoDeviceListener *);
     struct Methods { Callback before_reset,after_reset; };
-    // Queue owns nodes, not listeners; preserve registration order and actual
-    // virtual dispatch. The caller already holds the recursive graphics lock.
-    for (auto *object:device_listeners) {
+    // A callback can remove itself or another borrowed listener under the
+    // recursive graphics lock. Keep nodes stable until nested dispatch ends.
+    struct Notification {
+        Notification() { ++notification_depth; }
+        ~Notification() {
+            if (!--notification_depth) device_listeners.remove(nullptr);
+        }
+    } notification;
+    auto next = device_listeners.begin();
+    for (auto remaining = device_listeners.size(); remaining; --remaining) {
+        auto* object = *next++;
+        if (!object) continue;
         const auto *methods=kinoko::legacy::load<const Methods *>(object);
         const auto callback=event==KINOKO_DEVICE_BEFORE_RESET ? methods->before_reset : methods->after_reset;
         callback(object);
