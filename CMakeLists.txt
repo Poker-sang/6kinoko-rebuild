@@ -447,7 +447,7 @@ add_executable(kinoko_scene_operations_contract tests/scene_operations_contract.
     src/reconstructed/scene_operations.cpp src/reconstructed/render_queue.cpp)
 target_include_directories(kinoko_scene_operations_contract PRIVATE include)
 target_compile_options(kinoko_scene_operations_contract PRIVATE /O2 /fp:strict)
-add_test(NAME scene_operations_contract COMMAND kinoko_scene_operations_contract)
+add_asset_free_test(scene_operations_contract kinoko_scene_operations_contract)
 add_test(
     NAME archive_smoke
     COMMAND kinoko_archive_smoke "${KINOKO_REFERENCE_DIR}"

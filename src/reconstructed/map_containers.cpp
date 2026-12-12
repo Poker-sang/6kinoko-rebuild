@@ -4,7 +4,7 @@
 #include "kinoko/legacy_memory.hpp"
 #include <list>
 #include <vector>
-#include <stdexcept>
+#include <new>
 #include <iterator>
 
 extern "C" unsigned char kinoko_map_render_layer_methods_storage;
@@ -44,8 +44,12 @@ extern "C" void kinoko_map_containers_assign(KinokoMapManager* destination, Kino
 }
 extern "C" KinokoRenderLayer* kinoko_map_append_render(KinokoMapManager* manager, KinokoActLayout* layout) {
     auto& layers = state(manager).layers;
-    if (layers.size() == 0x1ffffffeu) throw std::length_error("list<T> too long");
-    layers.push_back({render_layer_vtable, layout});
+    if (layers.size() == layers.max_size()) return nullptr;
+    try {
+        layers.push_back({render_layer_vtable, layout});
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
     return reinterpret_cast<KinokoRenderLayer*>(&layers.back());
 }
 extern "C" uint32_t kinoko_map_render_count(KinokoMapManager* manager) {
@@ -53,7 +57,7 @@ extern "C" uint32_t kinoko_map_render_count(KinokoMapManager* manager) {
 }
 extern "C" KinokoRenderLayer* kinoko_map_render_at(KinokoMapManager* manager, uint32_t index) {
     auto& layers = state(manager).layers;
-    if (index >= layers.size()) return 0;
+    if (index >= layers.size()) return nullptr;
     return reinterpret_cast<KinokoRenderLayer*>(&*std::next(layers.begin(), index));
 }
 extern "C" void kinoko_map_append_event(KinokoMapManager* manager, KinokoActLayout* layout) {

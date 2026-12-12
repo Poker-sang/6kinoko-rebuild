@@ -2,7 +2,6 @@
 #include "kinoko/actor_records.hpp"
 #include "kinoko/game_host.h"
 #include "kinoko/map_render.h"
-#include "kinoko/legacy_memory.hpp"
 #include <array>
 #include <vector>
 #include <cstdio>
@@ -11,7 +10,6 @@
 #include <cstring>
 #include <type_traits>
 using namespace kinoko::actor;
-using kinoko::legacy::address;
 static_assert(std::is_same_v<decltype(ActorRecord::manager),KinokoActorManager*>);
 namespace {
 ManagerPrefix manager{};
@@ -24,7 +22,17 @@ struct Methods { int32_t (__thiscall *draw)(Layer*,KinokoCamera*); };
 struct Layer { const Methods* methods; int id; };
 std::vector<int> draw_order;
 int map_lookups=0;
-int32_t __fastcall draw(Layer* layer,void*,KinokoCamera* view) { CHECK(view==objects.camera); draw_order.push_back(layer->id); return 1; }
+int32_t __fastcall draw(Layer* layer,void*,KinokoCamera* view) {
+    CHECK(view == objects.camera);
+    draw_order.push_back(layer->id);
+    return 1;
+}
+int32_t __fastcall replace_queue(Layer* layer, void*, KinokoCamera* view) {
+    draw(layer, nullptr, view);
+    kinoko_clear_render_queue();
+    CHECK(kinoko_scene_create_render_layer("actor_front"));
+    return 1;
+}
 const Methods methods{reinterpret_cast<decltype(Methods::draw)>(draw)};
 std::array<Layer,6> layers{{{&methods,0},{&methods,1},{&methods,2},{&methods,3},{&methods,4},{&methods,5}}};
 void movement() {
@@ -90,8 +98,16 @@ void rendering() {
     manager.render_layers[1]=nullptr;
     CHECK(!kinoko_scene_create_render_layer("actor_middle"));
     CHECK(map_lookups==4 && kinoko_render_queue_size()==7);
-    kinoko_draw_render_queue((struct KinokoCamera*)(uintptr_t)(address(objects.camera)));
+    kinoko_draw_render_queue(objects.camera);
     CHECK((draw_order==std::vector<int>{0,1,2,3,4,4,5}));
+    const Methods replacing{reinterpret_cast<decltype(Methods::draw)>(replace_queue)};
+    layers[0].methods = &replacing;
+    draw_order.clear();
+    kinoko_draw_render_queue(objects.camera);
+    CHECK((draw_order == std::vector<int>{0}) && kinoko_render_queue_size() == 1);
+    layers[0].methods = &methods;
+    kinoko_draw_render_queue(objects.camera);
+    CHECK((draw_order == std::vector<int>{0,2}));
     kinoko_clear_render_queue(); CHECK(kinoko_render_queue_size()==0);
     for(size_t i=0;i<layers.size();++i) CHECK(layers[i].id==static_cast<int>(i));
 }
@@ -106,4 +122,8 @@ KinokoRenderLayer* kinoko_map_make_render_layer(KinokoMapManager* map,const char
     return std::strcmp(name,"map_back")==0 ? reinterpret_cast<KinokoRenderLayer*>(&layers[4]) : nullptr;
 }
 }
-int main() { movement(); rendering(); }
+int main() {
+    movement();
+    rendering();
+    return 0;
+}
