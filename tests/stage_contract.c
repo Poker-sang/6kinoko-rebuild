@@ -5639,6 +5639,20 @@ static int test_chip_resource_registration(int32_t vm, int32_t *root) {
     return 0;
 }
 
+static int texture_publications;
+
+static SQInteger accept_texture_class(HSQUIRRELVM vm) {
+    /* Inspect the class during publication, before the registrar returns. */
+    sq_pushstring(vm, "LoadTexture", -1);
+    if (SQ_FAILED(sq_get(vm, 3)) || sq_gettype(vm, -1) != OT_NATIVECLOSURE)
+        return sq_throwerror(vm, "incomplete texture class");
+    sq_pop(vm, 1);
+    ++texture_publications;
+    sq_push(vm, 2);
+    sq_push(vm, 3);
+    return SQ_SUCCEEDED(sq_rawset(vm, 1)) ? 0 : -1;
+}
+
 static int test_texture_resource_registration(int32_t vm, int32_t *root) {
     const int top = sq_gettop(kinoko_vm(vm));
     int32_t resource[25] = {0}, texture[2] = {0};
@@ -5648,6 +5662,26 @@ static int test_texture_resource_registration(int32_t vm, int32_t *root) {
     resource[0] = PTR(&kinoko_texture_resource_methods_storage); resource[7] = 15; resource[15] = 15;
     CHECK(kinoko_register_texture_resource_class((struct SQVM*)(uintptr_t)(0)) == (int32_t)E_INVALIDARG);
     CHECK(kinoko_register_render_target_class((struct SQVM*)(uintptr_t)(0)) == (int32_t)E_INVALIDARG);
+    {
+        HSQUIRRELVM machine = kinoko_vm(vm);
+        const int before = texture_publications;
+        int32_t probe[5] = {root[0], vm, OT_NULL, 0, 0};
+        int32_t delegate[2] = {OT_NULL, 0}, published[2] = {OT_NULL, 0};
+        CHECK(kinoko_sqrat_new_table(machine, probe + 2));
+        CHECK(kinoko_sqrat_new_table(machine, delegate));
+        CHECK(kinoko_sqrat_set_native_closure(machine, delegate, "_newslot",
+            (void *)(intptr_t)accept_texture_class, NULL, 0));
+        CHECK(kinoko_sqrat_set_delegate(machine, probe + 2, delegate));
+        CHECK(kinoko_publish_cact_resource2d_class(machine, probe));
+        CHECK(kinoko_publish_cact_resource2d_class(machine, probe));
+        CHECK(texture_publications == before + 1);
+        CHECK(kinoko_sqrat_get(probe, "CActResource2D", published));
+        CHECK(published[0] == OT_CLASS && published[1] == kinoko_resource2d_class_pair[1]);
+        kinoko_sqrat_release_pair(machine, published);
+        kinoko_sqrat_release_pair(machine, delegate);
+        kinoko_sqrat_release_pair(machine, probe + 2);
+        CHECK(sq_gettop(machine) == top);
+    }
     CHECK(kinoko_call_thiscall1_result(resource, (void*)kinoko_texture_resource_methods_storage.register_class, vm) == 0);
     CHECK(kinoko_call_thiscall1_result(resource, (void*)kinoko_render_target_methods_storage.register_class, vm) == 0);
     CHECK(kinoko_register_texture_resource_class((struct SQVM*)(uintptr_t)(vm)) == 0 && kinoko_register_render_target_class((struct SQVM*)(uintptr_t)(vm)) == 0);
