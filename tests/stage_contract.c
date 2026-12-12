@@ -4591,12 +4591,17 @@ static int test_string_glyph_cache(void) {
     int32_t layout[65]={0};
     KinokoStringLayout* source = (KinokoStringLayout*)layout;
     CHECK(kinoko_construct_string_layout(source) == source);
+    CHECK(kinoko_string_append_atlas(source));
+    kinoko_string_discard_empty_atlas(source);
+    CHECK(!kinoko_string_atlas_size(source));
     int32_t* atlas = kinoko_string_append_atlas(source);
     unsigned char* bitmap = malloc(32);
     CHECK(atlas && bitmap);
     memset(bitmap, 0x5a, 32);
     atlas[(24+344)/4] = PTR(bitmap);
     atlas[5]=4;atlas[108]=2;
+    kinoko_string_discard_empty_atlas(source);
+    CHECK(kinoko_string_atlas_size(source) == 1);
     layout[6]=layout[13]=15;
     kinoko_string_assign_cstr(layout+1,"AB");
     kinoko_string_assign_cstr(layout+8,"CD");

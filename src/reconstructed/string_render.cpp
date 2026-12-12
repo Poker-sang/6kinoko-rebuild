@@ -14,15 +14,21 @@ using AtlasRecord=kinoko::text::AtlasLifecycle;
 using kinoko::native::RecordView;
 void* new_page(KinokoStringLayout* layout) {
     auto* page=kinoko_string_append_atlas(layout);
+    if (!page) return nullptr;
     const RecordView<AtlasRecord> atlas(page);
     atlas.set(&AtlasRecord::cursor_x,0);
     atlas.set(&AtlasRecord::cursor_y,0);
     atlas.set(&AtlasRecord::row_height,0);
-    atlas.set(&AtlasRecord::references,0);
     atlas.set(&AtlasRecord::width,512);
     atlas.set(&AtlasRecord::height,512);
-    kinoko_string_font_configure(atlas.bytes(&AtlasRecord::renderer), layout);
-    atlas.set(&AtlasRecord::texture,kinoko_string_font_texture(atlas.bytes(&AtlasRecord::renderer)));
+    auto* renderer = atlas.bytes(&AtlasRecord::renderer);
+    kinoko_string_font_configure(renderer, layout);
+    const auto texture = kinoko_string_font_texture(renderer);
+    if (!texture) {
+        kinoko_string_discard_empty_atlas(layout);
+        return nullptr;
+    }
+    atlas.set(&AtlasRecord::texture, texture);
     return page;
 }
 // 404EE0's CSpriteEx geometry and texture coordinates. The generic RetDec
@@ -76,9 +82,9 @@ extern "C" int32_t kinoko_string_add_character(KinokoStringLayout* layout,const 
         text.set(&LayoutRecord::line_height,font_height);
         return 1;
     }
-    for(;;) {
-        if(kinoko_string_atlas_size(layout)==0) new_page(layout);
-        auto* page=kinoko_string_atlas_at(layout, kinoko_string_atlas_size(layout)-1);
+    const auto count = kinoko_string_atlas_size(layout);
+    auto* page = count ? kinoko_string_atlas_at(layout, count - 1) : new_page(layout);
+    while (page) {
         const RecordView<AtlasRecord> atlas(page);
         kinoko_string_font_configure(atlas.bytes(&AtlasRecord::renderer), layout);
         int32_t width=0,height=0;
@@ -96,12 +102,12 @@ extern "C" int32_t kinoko_string_add_character(KinokoStringLayout* layout,const 
             continue;
         }
         if(atlas.get(&AtlasRecord::cursor_y)+height>=atlas.get(&AtlasRecord::height) || !height) {
-            new_page(layout);continue;
+            page = new_page(layout);
+            continue;
         }
-        // 440A9B-440BF4 is absent from IDA's decompilation: width/height are
-        // output parameters of 405F80, not constants. Follow the assembly.
-        atlas.set(&AtlasRecord::references,atlas.get(&AtlasRecord::references)+1);
         auto* glyph=kinoko_string_append_glyph(layout);
+        if (!glyph) return 0;
+        atlas.set(&AtlasRecord::references,atlas.get(&AtlasRecord::references)+1);
         const RecordView<GlyphRecord> sprite(glyph);
         auto quad=sprite.view(&GlyphRecord::quad);
         rectangle(quad,atlas.get(&AtlasRecord::texture),atlas.get(&AtlasRecord::cursor_x),
@@ -129,4 +135,5 @@ extern "C" int32_t kinoko_string_add_character(KinokoStringLayout* layout,const 
         text.set(&LayoutRecord::maximum_width,(std::max)(text.get(&LayoutRecord::maximum_width),cursor));
         return 1;
     }
+    return 0;
 }

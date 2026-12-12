@@ -123,9 +123,13 @@ extern "C" int32_t kinoko_string_replicate(KinokoStringLayout* object,KinokoStri
 // 442300 appends a default CSpriteEx value into the one-element block deque.
 // The original leaves non-vtable/default-texture fields for 404EE0 to fill.
 extern "C" void* kinoko_string_append_glyph(KinokoStringLayout* layout) {
-    auto& q=queue(layout);
-    q.emplace_back();
-    return q.back().bytes;
+    auto& q = queue(layout);
+    if (q.size() == q.max_size()) return nullptr;
+    try {
+        return q.emplace_back().bytes;
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
 }
 
 extern "C" void kinoko_string_drop_queue_storage(KinokoStringLayout* object) {

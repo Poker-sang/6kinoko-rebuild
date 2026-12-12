@@ -13,6 +13,7 @@ using Renderer=void;
 std::deque<kinoko::text::AtlasLifecycle> pages;
 std::deque<kinoko::act::StringGlyphRecord> glyphs;
 int uploads=0;
+bool fail_texture = false, fail_glyph = false;
 void require(bool ok,const char* message) {
     if(!ok) { std::fprintf(stderr,"%s\n",message); std::abort(); }
 }
@@ -21,8 +22,9 @@ void require(bool ok,const char* message) {
 extern "C" {
 KinokoTextureSlot kinoko_texture_slots[KINOKO_TEXTURE_CAPACITY]{};
 void kinoko_string_font_configure(Renderer*,KinokoStringLayout*) {}
-int32_t kinoko_string_font_texture(Renderer*) { return 0; }
-void kinoko_string_font_upload(Renderer*,int32_t,const char* character,int32_t x,int32_t y,int32_t* w,int32_t* h) {
+int32_t kinoko_string_font_texture(Renderer*) { return fail_texture ? 0 : 1; }
+void kinoko_string_font_upload(Renderer*,int32_t handle,const char* character,int32_t x,int32_t y,int32_t* w,int32_t* h) {
+    require(handle == 1, "a failed texture must not reach upload");
     require(++uploads<=20,"glyph retry failed to advance");
     const bool fits=*character!='<' && x+18<=512 && y+16<512;
     const auto extent=kinoko::text::atlas_glyph_extent(fits?18:0,fits?16:0,
@@ -38,8 +40,12 @@ void* kinoko_string_atlas_at(KinokoStringLayout*,uint32_t i) {
 void* kinoko_string_append_atlas(KinokoStringLayout*) {
     return &pages.emplace_back();
 }
+void kinoko_string_discard_empty_atlas(KinokoStringLayout*) {
+    require(!pages.empty() && !pages.back().texture && !pages.back().references, "only roll back an unused page");
+    pages.pop_back();
+}
 void* kinoko_string_append_glyph(KinokoStringLayout*) {
-    return &glyphs.emplace_back();
+    return fail_glyph ? nullptr : &glyphs.emplace_back();
 }
 }
 
@@ -47,14 +53,29 @@ int main() {
     Layout text{};
     text.font_height=16; text.wrap_width=-1;
     auto* layout=reinterpret_cast<KinokoStringLayout*>(&text);
+    kinoko_texture_slots[1].width = kinoko_texture_slots[1].height = 512;
+    fail_texture = true;
+    require(!kinoko_string_add_character(layout,"A") && pages.empty() && !uploads,
+        "failed initial texture leaves no page blocking retry");
+    fail_texture = false;
     require(!kinoko_string_add_character(layout,"<"),"skipped glyph on an empty page returns");
     require(uploads==1 && kinoko_string_atlas_size(layout)==1,"empty page is tried once");
+    fail_glyph = true;
+    require(!kinoko_string_add_character(layout,"A") && !pages.back().references &&
+            !pages.back().cursor_x && !text.cursor_x && glyphs.empty(),
+        "failed glyph append leaves no reference or cursor advance");
+    fail_glyph = false;
     require(kinoko_string_add_character(layout,"A")==1 && text.cursor_x==18,"next visible glyph succeeds");
     auto* page=static_cast<kinoko::text::AtlasLifecycle*>(kinoko_string_atlas_at(layout,0));
     page->cursor_x=510;
     require(kinoko_string_add_character(layout,"B")==1 && page->cursor_y==16 && page->cursor_x==18,
         "horizontal exhaustion retries on the next row");
     page->cursor_y=510;
+    fail_texture = true;
+    require(!kinoko_string_add_character(layout,"C") && pages.size() == 1 &&
+            pages.front().references == 2 && glyphs.size() == 2,
+        "failed rollover preserves the previous page and its glyphs");
+    fail_texture = false;
     require(kinoko_string_add_character(layout,"C")==1 && kinoko_string_atlas_size(layout)==2,
         "vertical exhaustion retries on a new page");
     require(!kinoko_string_add_character(layout,"<") && kinoko_string_atlas_size(layout)==3,

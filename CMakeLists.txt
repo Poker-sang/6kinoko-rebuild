@@ -657,6 +657,7 @@ set_source_files_properties(
     src/reconstructed/act_document_clone.cpp
     src/reconstructed/actor_manager.cpp
     tests/actor_manager_contract.cpp
+    src/reconstructed/string_glyph_cache.cpp
     src/reconstructed/map_loading.cpp
     src/squirrel/act_binding.cpp
     PROPERTIES COMPILE_OPTIONS "/EHsc-")

@@ -10,6 +10,7 @@
 #include <climits>
 #include <cstdlib>
 #include <memory>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,8 @@ struct Atlas {
     kinoko::native::RecordView<Record> view() { return kinoko::native::RecordView<Record>(bytes); }
     Atlas() {
         kinoko_string_font_construct(view().bytes(&Record::renderer));
+        view().set(&Record::last_glyph_id, int32_t{-1});
+        view().set(&Record::references, int32_t{0});
         view().set(&Record::texture, int32_t{0});
     }
     Atlas(const Atlas& other) : Atlas() { *this = other; }
@@ -238,7 +241,20 @@ extern "C" KinokoStringLayout* __fastcall kinoko_method_delete_string_layout(Kin
 
 // Glyph pointers remain borrowed, including across original atlas relocation.
 extern "C" void* kinoko_string_append_atlas(KinokoStringLayout* layout) {
-    atlases(layout)->emplace_back();return atlases(layout)->back().bytes;
+    auto& pages = *atlases(layout);
+    if (pages.size() == pages.max_size()) return nullptr;
+    try {
+        return pages.emplace_back().bytes;
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
+}
+extern "C" void kinoko_string_discard_empty_atlas(KinokoStringLayout* layout) {
+    auto& pages = *atlases(layout);
+    if (pages.empty()) return;
+    const auto last = pages.back().view();
+    if (!last.get(&Atlas::Record::texture) && !last.get(&Atlas::Record::references))
+        pages.pop_back();
 }
 extern "C" uint32_t kinoko_string_atlas_size(KinokoStringLayout* layout) { return static_cast<uint32_t>(atlases(layout)->size()); }
 extern "C" void* kinoko_string_atlas_at(KinokoStringLayout* layout,uint32_t index) { return atlases(layout)->at(index).bytes; }
