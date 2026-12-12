@@ -1,4 +1,5 @@
 #include "kinoko/act_layer_lifecycle.h"
+#include "kinoko/legacy_method_entries.h"
 #include "kinoko/savedata.h"
 #include "kinoko/graphics_device.h"
 #include "kinoko/native_buffer.h"
@@ -5509,6 +5510,19 @@ static int test_original_layer_constructor(int32_t vm) {
     CHECK(strcmp(kinoko_string_data((const void*)(intptr_t)(PTR(layer)+112)), "Layer_") == 0);
     CHECK(layer[78] == vm && layer[79] == OT_TABLE && layer[83] == vm && layer[84] == OT_NULL);
     CHECK(layer[52] == vm && layer[57] == vm && layer[62] == vm);
+    // Both clones share the table. Only an owning clone takes another reference.
+    unsigned char *owns_table = (unsigned char *)(layer + 81);
+    const int table_refs = callback_external_refs(vm, layer + 78);
+    CHECK(*owns_table == 1 && table_refs > 0);
+    for (int owns = 0; owns <= 1; ++owns) {
+        *owns_table = (unsigned char)owns;
+        KinokoActLayer *copy = kinoko_method_clone_act_layer((KinokoActLayer *)layer, NULL);
+        CHECK(copy && ((int32_t *)copy)[80] == layer[80]);
+        CHECK(callback_external_refs(vm, layer + 78) == table_refs + owns);
+        kinoko_act_layer_clear(copy);
+        free(copy);
+        CHECK(callback_external_refs(vm, layer + 78) == table_refs);
+    }
     int32_t missing[2] = {kinoko_null_object_type,kinoko_null_object_value};
     CHECK(!kinoko_sqrat_get((void *)(intptr_t)(PTR(layer)+308), "CompileFile", (void *)(intptr_t)(PTR(missing))));
     kinoko_sqrat_release_pair((struct SQVM *)(intptr_t)(vm), missing);

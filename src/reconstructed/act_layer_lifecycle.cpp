@@ -1,5 +1,4 @@
 #include "kinoko/act_layer_lifecycle.h"
-#include "kinoko/act_layer_lifecycle.h"
 #include "kinoko/act_layer_storage.hpp"
 #include "kinoko/act_host.h"
 #include "kinoko/act_runtime.h"
@@ -9,10 +8,6 @@
 #include <squirrel.h>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
-
-using kinoko::legacy::address;
-using kinoko::legacy::pointer;
 
 extern "C" KinokoActLayer* kinoko_act_layer_initialize(KinokoActLayer* layer, SQVM* vm) {
     using namespace kinoko::act;
@@ -30,7 +25,7 @@ extern "C" KinokoActLayer* kinoko_act_layer_initialize(KinokoActLayer* layer, SQ
     name.set(&kinoko::legacy::StringRecord::length, uint32_t{0});
     name.set(&kinoko::legacy::StringRecord::capacity, kinoko::legacy::StringView::inline_capacity);
     *name.bytes(&kinoko::legacy::StringRecord::characters) = 0;
-    kinoko_string_assign_cstr(reinterpret_cast<int32_t*>(record.bytes(&LayerStorageRecord::name)), "Layer_");
+    kinoko_string_assign_cstr(name.data(), "Layer_");
     record.set(&LayerStorageRecord::visibility_flags, uint16_t{1});
     *association.bytes(&LayerAssociationRecord::flags92) = 1;
     record.set(&LayerStorageRecord::position, std::array<uint32_t, 3>{});
@@ -42,17 +37,17 @@ extern "C" KinokoActLayer* kinoko_act_layer_initialize(KinokoActLayer* layer, SQ
     keys.set(&LayerListRecord::count, int32_t{0});
     timelines.set(&LayerListRecord::head, static_cast<KeyNode*>(nullptr));
     timelines.set(&LayerListRecord::count, int32_t{0});
-    if (!kinoko_act_make_list((void*)(uintptr_t)(reinterpret_cast<int32_t*>(keys.bytes(&LayerListRecord::head)))) ||
-        !kinoko_act_make_list((void*)(uintptr_t)(reinterpret_cast<int32_t*>(timelines.bytes(&LayerListRecord::head))))) {
-        kinoko_act_list_drop_storage((void*)(keys.get(&LayerListRecord::head)));
-        kinoko_act_list_drop_storage((void*)(timelines.get(&LayerListRecord::head)));
+    if (!kinoko_act_make_list(keys.bytes(&LayerListRecord::head)) ||
+        !kinoko_act_make_list(timelines.bytes(&LayerListRecord::head))) {
+        kinoko_act_list_drop_storage(keys.get(&LayerListRecord::head));
+        kinoko_act_list_drop_storage(timelines.get(&LayerListRecord::head));
         keys.set(&LayerListRecord::head, static_cast<KeyNode*>(nullptr));
         timelines.set(&LayerListRecord::head, static_cast<KeyNode*>(nullptr));
         kinoko_string_destroy(record.bytes(&LayerStorageRecord::name));
         return nullptr;
     }
     const auto script = record.view(&LayerStorageRecord::script);
-    (int32_t)(intptr_t)kinoko_construct_cact_script((void*)(script.data()));
+    kinoko_construct_cact_script(script.data());
     for (const auto member : {&ScriptStorageRecord::initialize, &ScriptStorageRecord::update,
                               &ScriptStorageRecord::release})
         script.view(member).set(&ActCallbackRecord::vm, vm);
@@ -70,23 +65,29 @@ extern "C" KinokoActLayer* kinoko_act_layer_initialize(KinokoActLayer* layer, SQ
                       kinoko_act_host_symbols()->layer_layout_vtable);
     if (vm && !kinoko_sqrat_new_table(vm,
             reinterpret_cast<int32_t*>(script_object.bytes(&LayerObjectRecord::value)))) {
-        kinoko_act_layer_clear((KinokoActLayer*)(layer));
+        kinoko_act_layer_clear(layer);
         return nullptr;
     }
     association.set(&LayerAssociationRecord::property_aliases, LayerPropertyAliases{});
     return layer;
 }
 
+void kinoko::act::LayerDeleter::operator()(KinokoActLayer* layer) const noexcept {
+    kinoko_act_layer_clear(layer);
+    std::free(layer);
+}
+
+kinoko::act::LayerOwner kinoko::act::make_layer(SQVM* vm) {
+    legacy::Allocation<KinokoActLayer> storage(
+        static_cast<KinokoActLayer*>(std::calloc(1, sizeof(LayerStorageRecord))));
+    if (!storage || !kinoko_act_layer_initialize(storage.get(), vm)) return nullptr;
+    return LayerOwner(storage.release());
+}
 
 KinokoActLayer* kinoko_act_make_layer(void) {
-    // Parent document owns the allocation; containers and script references
-    // are initialized by the same constructor used by cloning/publication.
-    auto layer = std::unique_ptr<KinokoActLayer, decltype(&std::free)>(
-        static_cast<KinokoActLayer*>(std::calloc(1u, sizeof(kinoko::act::LayerStorageRecord))), &std::free);
     // Archive parsing precedes VM creation. Publication creates the script
     // table later; original native callers supply g664 at construction.
-    if (!layer || !kinoko_act_layer_initialize(layer.get(), nullptr)) return 0;
-    return layer.release();
+    return kinoko::act::make_layer(nullptr).release();
 }
 
 extern "C" void kinoko_act_layer_clear(KinokoActLayer* layer)
@@ -100,8 +101,8 @@ extern "C" void kinoko_act_layer_clear(KinokoActLayer* layer)
     // still exist. Their node storage is released after the embedded script.
     const auto keys = record.view(&LayerStorageRecord::keys);
     const auto timelines = record.view(&LayerStorageRecord::timelines);
-    kinoko_act_list_dispose_payloads((void*)(keys.get(&LayerListRecord::head)));
-    kinoko_act_list_dispose_payloads((void*)(timelines.get(&LayerListRecord::head)));
+    kinoko_act_list_dispose_payloads(keys.get(&LayerListRecord::head));
+    kinoko_act_list_dispose_payloads(timelines.get(&LayerListRecord::head));
     // Layout object before script object; only owned pairs are reset/released.
     for (const auto member : {&LayerStorageRecord::layout_object, &LayerStorageRecord::script_object}) {
         const auto object = record.view(member);
@@ -113,20 +114,14 @@ extern "C" void kinoko_act_layer_clear(KinokoActLayer* layer)
         std::memcpy(object.bytes(&LayerObjectRecord::value), &empty, sizeof(empty));
         object.set(&LayerObjectRecord::owns_reference, uint8_t{0});
     }
-    kinoko_destroy_cact_script((void*)(record.bytes(&LayerStorageRecord::script)));
-    kinoko_act_list_drop_storage((void*)(timelines.get(&LayerListRecord::head)));
+    kinoko_destroy_cact_script(record.bytes(&LayerStorageRecord::script));
+    kinoko_act_list_drop_storage(timelines.get(&LayerListRecord::head));
     timelines.set(&LayerListRecord::head, static_cast<KeyNode *>(nullptr));
-    kinoko_act_list_drop_storage((void*)(keys.get(&LayerListRecord::head)));
+    kinoko_act_list_drop_storage(keys.get(&LayerListRecord::head));
     keys.set(&LayerListRecord::head, static_cast<KeyNode *>(nullptr));
     keys.set(&LayerListRecord::count, int32_t{0});
     timelines.set(&LayerListRecord::count, int32_t{0});
     kinoko_string_destroy(record.bytes(&LayerStorageRecord::name));
-    const auto name = record.view(&LayerStorageRecord::name);
-    const int32_t empty_word = 0;
-    std::memcpy(name.bytes(&kinoko::legacy::StringRecord::characters), &empty_word, sizeof(empty_word));
-    name.set(&kinoko::legacy::StringRecord::length, uint32_t{0});
-    name.set(&kinoko::legacy::StringRecord::capacity, kinoko::legacy::StringView::inline_capacity);
-    kinoko_act_array_destroy((void*)(association.bytes(&LayerAssociationRecord::children)));
-    association.set(&LayerAssociationRecord::children, DocumentPointerSpan<KinokoActLayer>{});
+    kinoko_act_array_destroy(association.bytes(&LayerAssociationRecord::children));
 }
 

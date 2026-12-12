@@ -6,9 +6,17 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 struct SQVM;
 namespace kinoko::act {
+// An initialized layer owns its lists and VM references until publication.
+struct LayerDeleter {
+    void operator()(KinokoActLayer* layer) const noexcept;
+};
+using LayerOwner = std::unique_ptr<KinokoActLayer, LayerDeleter>;
+LayerOwner make_layer(SQVM* vm);
+
 // Host schemas, NOT on-disk ACT/CV4 structs. A callback contains two bare
 // Sqrat pairs, not the three-word externally owned SqPlus argument record.
 struct ActCallbackRecord {
