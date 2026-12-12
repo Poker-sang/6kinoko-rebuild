@@ -140,18 +140,21 @@ extern "C" int32_t kinoko_actor_manager_refresh(KinokoActorManager *manager) {
     if (!manager) return 0;
     const ManagerView state(manager);
     if (!state.get(&ManagerPrefix::cleanup_pending)) return state.get(&ManagerPrefix::iteration_count);
-    const auto tree=state.get(&ManagerPrefix::actors);
-    state.set(&ManagerPrefix::iteration_count,tree.count);
-    // 463D56 publishes even zero; the empty branch leaves dirty/ranges intact.
-    if (!tree.count) return 0;
-    const auto iteration=state.get(&ManagerPrefix::iteration);
-    if (!iteration.begin || iteration.end-iteration.begin<tree.count) {
-        // Both buffers grow together, based on the iteration buffer alone.
-        for (auto member:{&ManagerPrefix::iteration,&ManagerPrefix::callback_candidates}) {
-            const auto buffer=state.view(member);
-            if (tree.count>INT32_MAX/8 || !kinoko_native_buffer_resize((void*)(buffer.data()), tree.count*8u)) return 0;
-        }
+    const auto tree = state.get(&ManagerPrefix::actors);
+    // Keep the ranges dirty on empty or failed refresh. A previous attempt
+    // may have grown only one of the two independently owned buffers.
+    state.set(&ManagerPrefix::iteration_count, int32_t{0});
+    constexpr int32_t slot_bytes = sizeof(KinokoActor*);
+    if (tree.count <= 0 || tree.count > INT32_MAX / (2 * slot_bytes)) return 0;
+    const auto required = static_cast<uint32_t>(tree.count * slot_bytes);
+    for (auto member : {&ManagerPrefix::iteration, &ManagerPrefix::callback_candidates}) {
+        const auto buffer = state.get(member);
+        const auto begin = reinterpret_cast<uintptr_t>(buffer.begin);
+        const auto end = reinterpret_cast<uintptr_t>(buffer.end);
+        if (begin && end >= begin && end - begin >= required) continue;
+        if (!kinoko_native_buffer_resize(state.bytes(member), required * 2)) return 0;
     }
+    state.set(&ManagerPrefix::iteration_count, tree.count);
     auto **actors=state.get(&ManagerPrefix::iteration).begin;
     auto *index=state.bytes(&ManagerPrefix::actors);
     auto *sentinel=tree.head;
@@ -233,12 +236,14 @@ extern "C" int32_t kinoko_actor_manager_update(KinokoActorManager *manager,Kinok
 extern "C" int32_t kinoko_actor_manager_render_layer(KinokoActorManager *manager,KinokoCamera *camera,int32_t layer_index) {
     if (!manager || layer_index<0) return 0;
     const ManagerView state(manager);
-    if (!state.get(&ManagerPrefix::iteration_count)) return 0;
-    auto *layer=state.get(&ManagerPrefix::render_layers)[layer_index];
+    const auto count = state.get(&ManagerPrefix::iteration_count);
+    const auto layers = state.get(&ManagerPrefix::render_layers);
+    if (count <= 0 || static_cast<size_t>(layer_index) >= layers.size()) return 0;
+    auto* layer = layers[layer_index];
     if (!layer) return 0;
     const auto range=RecordView<RenderLayerRecord>(layer).load();
     auto **actors=state.get(&ManagerPrefix::iteration).begin;
-    if (!actors || range.begin<0 || range.end<range.begin) return 0;
+    if (!actors || range.begin < 0 || range.end < range.begin || range.end > count) return 0;
     int32_t result=0;
     for (auto i=range.begin;i<range.end;++i)
         if (actors[i]) result=kinoko_actor_render_host(actors[i],camera);

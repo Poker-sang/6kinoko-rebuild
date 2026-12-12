@@ -96,6 +96,17 @@ int main() {
     }
     for (size_t i=0;i<5;++i) CHECK(kinoko_actor_manager_reindex(receiver(),actor_at(i)));
     CHECK(kinoko_actor_manager_refresh(receiver())==5);
+    // Retry after only the first buffer grew. All five callback slots must
+    // become available without replacing the existing iteration storage.
+    const auto iteration = manager.iteration.begin;
+    kinoko_native_buffer_destroy(&manager.callback_candidates);
+    manager.cleanup_pending = 1;
+    manager.actors.count = INT32_MAX;
+    CHECK(!kinoko_actor_manager_refresh(receiver()) && !manager.iteration_count && manager.cleanup_pending);
+    manager.actors.count = 5;
+    CHECK(kinoko_actor_manager_refresh(receiver()) == 5 && manager.iteration.begin == iteration);
+    CHECK(manager.callback_candidates.begin &&
+          manager.callback_candidates.end - manager.callback_candidates.begin >= 5);
     const int order[]{1,2,4,0,3};
     for (size_t i=0;i<5;++i) CHECK(manager.iteration.begin[i]==actor_at(order[i]));
     CHECK(layers[0].begin==0 && layers[0].end==1);
@@ -105,6 +116,11 @@ int main() {
     CHECK(kinoko_actor_manager_reindex(receiver(),actor_at(2)));
     CHECK(kinoko_actor_manager_refresh(receiver())==5);
     CHECK(manager.iteration.begin[1]==actor_at(4) && manager.iteration.begin[2]==actor_at(2));
+    CHECK(!kinoko_actor_manager_render_layer(receiver(), nullptr, 4));
+    const auto end = layers[1].end;
+    layers[1].end = manager.iteration_count + 1;
+    CHECK(!kinoko_actor_manager_render_layer(receiver(), nullptr, 1) && renders.empty());
+    layers[1].end = end;
     CHECK(kinoko_actor_manager_render_layer(receiver(),nullptr,1)==12);
     CHECK((renders==std::vector<int>{4,2}));
     kinoko_priority_clear((void *)(intptr_t)(address(&manager.actors)));
@@ -158,7 +174,8 @@ int main() {
     actors[5].world_bounds.left=74.01f;actors[5].active=0;
     CHECK(!kinoko_actor_activate(actor_at(5),reinterpret_cast<KinokoCamera *>(&camera),64));
     kinoko_priority_destroy((void *)(intptr_t)(address(&manager.actors)));
-    kinoko_native_buffer_destroy((void*)(uintptr_t)(address(&manager.iteration)));
-    kinoko_native_buffer_destroy((void*)(uintptr_t)(address(&manager.callback_candidates)));
+    kinoko_native_buffer_destroy(&manager.iteration);
+    kinoko_native_buffer_destroy(&manager.callback_candidates);
     std::puts("PASS: priority partitions, stable reinsertion, callback masks, deferred ownership and creation failure");
+    return 0;
 }

@@ -62,7 +62,9 @@ extern "C" void kinoko_actor_move_with_camera(KinokoActorManager* manager,Kinoko
     }
 }
 extern "C" KinokoRenderLayer* kinoko_actor_render_layer_object(KinokoActorManager* manager,uint32_t index) {
-    return reinterpret_cast<KinokoRenderLayer*>(ManagerView(manager).get(&ManagerPrefix::render_layers)[index]);
+    if (!manager) return nullptr;
+    const auto layers = ManagerView(manager).get(&ManagerPrefix::render_layers);
+    return index < layers.size() ? reinterpret_cast<KinokoRenderLayer*>(layers[index]) : nullptr;
 }
 extern "C" void kinoko_actor_trace_render_layers(KinokoActorManager* manager) {
     const char* labels[]={"actor:layer-back","actor:layer-middle","actor:layer-front","actor:layer-water"};
@@ -85,7 +87,7 @@ extern "C" void* kinoko_scene_create_render_layer(const char* name) {
     static volatile LONG trace_count;
     if(InterlockedIncrement(&trace_count)<=16) {
         kinoko_trace("46a210:entry"); kinoko_trace_i32("46a210:value",address(layer));
-        kinoko_trace_i32("46a210:g613",(int32_t)(intptr_t)kinoko_render_queue_identity());
+        kinoko_trace_i32("46a210:g613", address(kinoko_render_queue_identity()));
     }
     return kinoko_render_queue_append(layer); // append even duplicates, in script order
 }

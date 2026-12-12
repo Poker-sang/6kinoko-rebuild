@@ -866,7 +866,7 @@ add_executable(kinoko_actor_manager_contract tests/actor_manager_contract.cpp
     src/reconstructed/native_buffer.cpp)
 target_include_directories(kinoko_actor_manager_contract PRIVATE include)
 target_compile_options(kinoko_actor_manager_contract PRIVATE /Od /RTC1)
-add_test(NAME actor_manager_contract COMMAND kinoko_actor_manager_contract)
+add_asset_free_test(actor_manager_contract kinoko_actor_manager_contract)
 
 add_executable(kinoko_actor_lifecycle_contract tests/actor_lifecycle_contract.cpp)
 target_include_directories(kinoko_actor_lifecycle_contract PRIVATE include "${KINOKO_BOOST_ROOT}"

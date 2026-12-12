@@ -82,6 +82,7 @@ void movement() {
 void rendering() {
     kinoko_initialize_render_queue();
     for(uint32_t i=0;i<4;++i) manager.render_layers[i]=reinterpret_cast<RenderLayerRecord*>(&layers[i]);
+    CHECK(!kinoko_actor_render_layer_object(objects.actors, 4));
     CHECK(kinoko_scene_create_render_layer("actor_back"));
     CHECK(kinoko_scene_create_render_layer("actor_middle"));
     CHECK(kinoko_scene_create_render_layer("actor_front"));
