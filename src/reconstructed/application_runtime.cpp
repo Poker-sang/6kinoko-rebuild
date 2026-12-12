@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <new>
 
 extern "C" {
 void kinoko_trace(const char*);
@@ -40,14 +41,28 @@ void join(HandleOwner& thread) {
     WaitForSingleObject(thread.get(), INFINITE);
     thread.reset();
 }
+void fail_worker() {
+    InterlockedExchange(&state.worker_failed, 1);
+    InterlockedExchange(&state.running, 0);
+}
+Scene* create_scene(Manager* manager, int32_t id) {
+    if (!manager) return nullptr;
+    try {
+        return manager->methods->create_scene(manager, id);
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
+}
 DWORD WINAPI load_scene_worker(void*) {
     ComScope com;
-    if (com && state.config.manager) {
-        auto* next = state.config.manager->methods->create_scene(
-            state.config.manager, state.requested_scene);
-        CriticalLock lock(&state.scene_lock);
-        state.pending_scene = next;
+    auto* next = com ? create_scene(state.config.manager, state.requested_scene) : nullptr;
+    if (!next) {
+        // A missing scene would leave the update loop waiting indefinitely.
+        fail_worker();
+        return 0;
     }
+    CriticalLock lock(&state.scene_lock);
+    state.pending_scene = next;
     return 0;
 }
 void update_statistics() {
@@ -79,11 +94,12 @@ DWORD WINAPI game_loop(void*) {
 DWORD WINAPI game_worker(void*) {
     ComScope com;
     if (com) kinoko_run_game_math(game_loop, nullptr);
+    else fail_worker();
     return 0;
 }
 DWORD WINAPI display_worker(void*) {
     ComScope com;
-    if (!com) return 0;
+    if (!com) { fail_worker(); return 0; }
     HandleOwner retry(CreateEventA(nullptr, FALSE, FALSE, nullptr));
     while (state.is_running()) {
         if (state.config.separate_draw) {
@@ -107,7 +123,7 @@ DWORD WINAPI display_worker(void*) {
 }
 DWORD WINAPI retire_worker(void*) {
     ComScope com;
-    if (!com) return 0;
+    if (!com) { fail_worker(); return 0; }
     while (state.is_running()) {
         if (WaitForSingleObject(state.retire_event.get(), INFINITE) != WAIT_OBJECT_0) break;
         kinoko_destroy_retired_scenes();
@@ -123,6 +139,7 @@ bool initialize(const Configuration& configuration) {
     if (!state.com_initialized) return false;
     kinoko_process_initialize(configuration.instance, configuration.window);
     if (!configuration.show_cursor) ShowCursor(FALSE);
+    InterlockedExchange(&state.worker_failed, 0);
     InterlockedExchange(&state.running, 1);
     if (configuration.graphics) {
         if (!kinoko_graphics_create(configuration.window, configuration.width, configuration.height)) return false;
@@ -138,21 +155,24 @@ bool initialize(const Configuration& configuration) {
     if (configuration.transition) configuration.transition->methods->initialize(configuration.transition);
     state.requested_scene = configuration.initial_scene;
     state.current_scene = -1;
-    state.pending_scene = configuration.manager
-        ? configuration.manager->methods->create_scene(configuration.manager, configuration.initial_scene) : nullptr;
+    state.pending_scene = create_scene(configuration.manager, configuration.initial_scene);
+    if (!state.pending_scene) return false;
     // Publish wake events before starting workers: shutdown must never signal a
     // null slot while its worker is just about to create and wait on that event.
     state.retire_event.reset(CreateEventA(nullptr, FALSE, FALSE, nullptr));
     if (configuration.graphics) state.display_event.reset(CreateEventA(nullptr, FALSE, FALSE, nullptr));
     if (!state.retire_event || (configuration.graphics && !state.display_event)) return false;
     state.retire_thread.reset(CreateThread(nullptr, 0, retire_worker, nullptr, 0, nullptr));
-    if (state.retire_thread) SetThreadPriority(state.retire_thread.get(), THREAD_PRIORITY_IDLE);
+    if (!state.retire_thread) return false;
+    SetThreadPriority(state.retire_thread.get(), THREAD_PRIORITY_IDLE);
     state.game_thread.reset(CreateThread(nullptr, 0, game_worker, nullptr, 0, nullptr));
+    if (!state.game_thread) return false;
     if (configuration.graphics) {
         state.display_thread.reset(CreateThread(nullptr, 0, display_worker, nullptr, 0, nullptr));
-        if (state.display_thread) SetThreadPriority(state.display_thread.get(), THREAD_PRIORITY_IDLE);
+        if (!state.display_thread) return false;
+        SetThreadPriority(state.display_thread.get(), THREAD_PRIORITY_IDLE);
     }
-    return state.retire_thread && state.game_thread && (!configuration.graphics || state.display_thread);
+    return true;
 }
 void message_loop() {
     HandleOwner idle(CreateEventA(nullptr, FALSE, FALSE, nullptr));
@@ -207,6 +227,7 @@ void update_frame() {
         if (state.requested_scene != -1 && state.requested_scene != state.current_scene) {
             join(state.load_thread);
             state.load_thread.reset(CreateThread(nullptr, 0, load_scene_worker, nullptr, 0, nullptr));
+            if (!state.load_thread) fail_worker();
         }
     }
     kinoko_math_checkpoint("scene-done", 0);
@@ -320,8 +341,10 @@ extern "C" int kinoko_application_run(HINSTANCE instance, int show_command) {
     config.manager = kinoko::game::create_manager();
     kinoko_application_open_archives();
     const bool initialized = config.manager && initialize(config);
-    if (!initialized) MessageBoxA(window, kinoko_application_error(), "Error", MB_OK);
-    else message_loop();
+    if (!initialized) {
+        InterlockedExchange(&state.running, 0);
+        MessageBoxA(window, kinoko_application_error(), "Error", MB_OK);
+    } else message_loop();
     kinoko_application_shutdown();
-    return initialized ? 0 : 1;
+    return initialized && !state.worker_failed ? 0 : 1;
 }

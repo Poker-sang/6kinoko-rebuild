@@ -422,13 +422,13 @@ function(add_asset_free_test name)
     set_tests_properties(${name} PROPERTIES LABELS ci-asset-free)
 endfunction()
 
-add_executable(kinoko_application_contract tests/application_contract.cpp
+add_executable(kinoko_application_contract tests/application_contract.cpp tests/allocation_failure.cpp
     src/reconstructed/application_runtime.cpp src/reconstructed/scene_queue.cpp)
 target_include_directories(kinoko_application_contract PRIVATE include)
 target_compile_options(kinoko_application_contract PRIVATE /Gy /O2)
 target_link_options(kinoko_application_contract PRIVATE /OPT:REF /OPT:ICF)
 target_link_libraries(kinoko_application_contract PRIVATE user32 gdi32 ole32 winmm imm32)
-add_test(NAME application_contract COMMAND kinoko_application_contract)
+add_asset_free_test(application_contract kinoko_application_contract)
 
 add_executable(kinoko_game_lifecycle_contract tests/game_lifecycle_contract.cpp
     src/reconstructed/game_runtime.cpp)

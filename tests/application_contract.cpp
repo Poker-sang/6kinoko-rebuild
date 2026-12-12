@@ -7,8 +7,10 @@
 #include "kinoko/scene_queue.h"
 #include "kinoko/render_target.h"
 #include "kinoko/game_math.h"
+#include "allocation_failure.hpp"
 #include <array>
 #include <cstdio>
+#include <new>
 #include <vector>
 
 namespace {
@@ -59,6 +61,12 @@ namespace {
 using namespace kinoko::application;
 std::vector<int> calls;
 int32_t next_scene = 7;
+LONG attempted_scene = 0;
+Scene* __fastcall failed_scene(Manager*, void*, int32_t id) {
+    InterlockedExchange(&attempted_scene, id);
+    if (id == 12) throw std::bad_alloc();
+    return nullptr;
+}
 int32_t __fastcall manager_update(Manager*, void*) { calls.push_back(1); return 0; }
 int32_t __fastcall transition_update(Transition*, void*) { calls.push_back(2); return 0; }
 int32_t __fastcall scene_update(Scene*, void*) { calls.push_back(3); return next_scene; }
@@ -67,7 +75,15 @@ int32_t __fastcall manager_draw(Manager*, void*) { calls.push_back(5); return 1;
 int32_t __fastcall transition_draw(Transition*, void*) { calls.push_back(6); return 1; }
 int32_t __fastcall scene_leave(Scene*, void*, int32_t id) { calls.push_back(100 + id); return 0; }
 int32_t __fastcall scene_enter(Scene*, void*, int32_t id) { calls.push_back(200 + id); return 0; }
-void* __fastcall scene_destroy(Scene* scene, void*, unsigned flags) { calls.push_back(300 + flags); return scene; }
+bool drain_on_destroy = false;
+void* __fastcall scene_destroy(Scene* scene, void*, unsigned flags) {
+    calls.push_back(300 + flags);
+    if (drain_on_destroy) {
+        drain_on_destroy = false;
+        kinoko_destroy_retired_scenes();
+    }
+    return scene;
+}
 template<class T, class U> T method(U callback) { return reinterpret_cast<T>(callback); }
 #define CHECK(value) do { if (!(value)) { std::fprintf(stderr, "application line %d: %s\n", __LINE__, #value); return 1; } } while (0)
 }
@@ -95,6 +111,7 @@ int main() {
     ManagerMethods manager_methods{};
     manager_methods.update = method<decltype(manager_methods.update)>(manager_update);
     manager_methods.draw = method<decltype(manager_methods.draw)>(manager_draw);
+    manager_methods.create_scene = method<decltype(manager_methods.create_scene)>(failed_scene);
     TransitionMethods transition_methods{};
     transition_methods.update = method<decltype(transition_methods.update)>(transition_update);
     transition_methods.draw = method<decltype(transition_methods.draw)>(transition_draw);
@@ -123,11 +140,33 @@ int main() {
     activate_pending_scene();
     CHECK((calls == std::vector<int>{109, 207}));
     CHECK(state.scene == &second && !state.pending_scene && state.current_scene == 9);
+    drain_on_destroy = true;
     kinoko_destroy_retired_scenes();
-    CHECK((calls == std::vector<int>{109, 207, 301}));
+    CHECK(!drain_on_destroy && (calls == std::vector<int>{109, 207, 301}));
+    calls.clear();
+    calls.reserve(4);
+    state.pending_scene = &first;
+    state.requested_scene = 10;
+    kinoko::test::allocations_before_failure = 0;
+    activate_pending_scene();
+    CHECK(kinoko::test::allocations_before_failure == -1);
+    kinoko_destroy_retired_scenes();
+    CHECK((calls == std::vector<int>{110, 301, 209}));
+    CHECK(state.scene == &first && !state.pending_scene && state.current_scene == 10);
     next_scene = -1;
     update_frame();
-    CHECK(!state.is_running() && state.requested_scene == -1 && state.frame_count == 1);
+    CHECK(!state.is_running() && !state.worker_failed && state.requested_scene == -1 && state.frame_count == 1);
+    for (int id : {11, 12}) {
+        state.requested_scene = state.current_scene;
+        next_scene = id;
+        InterlockedExchange(&state.worker_failed, 0);
+        InterlockedExchange(&state.running, 1);
+        update_frame();
+        CHECK(state.load_thread && WaitForSingleObject(state.load_thread.get(), 5000) == WAIT_OBJECT_0);
+        state.load_thread.reset();
+        CHECK(attempted_scene == id);
+        CHECK(!state.is_running() && state.worker_failed && !state.pending_scene && state.scene == &first);
+    }
     state.scene = nullptr; state.config.manager = nullptr; state.config.transition = nullptr;
     DeleteCriticalSection(&kinoko_graphics_lock.native);
     std::puts("PASS: typed application callbacks, transition IDs, deferred destruction and scene exit");

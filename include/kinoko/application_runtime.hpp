@@ -56,7 +56,7 @@ struct State {
     kinoko::windows::HandleOwner game_thread, display_thread, retire_thread, load_thread;
     kinoko::windows::HandleOwner display_event, retire_event;
     CRITICAL_SECTION scene_lock{};
-    volatile LONG running = 0;
+    volatile LONG running = 0, worker_failed = 0;
     Scene *scene = nullptr, *pending_scene = nullptr;
     int32_t requested_scene = 0, current_scene = -1;
     uint32_t frame_count = 0, draw_count = 0, present_count = 0;
