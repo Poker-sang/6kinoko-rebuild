@@ -694,7 +694,7 @@ add_executable(kinoko_act_resource_pass_contract
 target_include_directories(kinoko_act_resource_pass_contract PRIVATE include)
 target_link_libraries(kinoko_act_resource_pass_contract PRIVATE kinoko_legacy_string)
 target_compile_options(kinoko_act_resource_pass_contract PRIVATE /O2)
-add_test(NAME act_resource_pass_contract COMMAND kinoko_act_resource_pass_contract)
+add_asset_free_test(act_resource_pass_contract kinoko_act_resource_pass_contract)
 
 add_executable(kinoko_map_layer_binding_contract tests/map_layer_binding_contract.cpp
     src/reconstructed/map_layer_binding.cpp src/reconstructed/native_buffer.cpp)
