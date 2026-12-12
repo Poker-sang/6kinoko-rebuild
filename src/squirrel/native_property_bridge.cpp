@@ -1,3 +1,4 @@
+#include "kinoko/act_resource_records.hpp"
 #include "kinoko/legacy_string.h"
 #include "kinoko/legacy_string.hpp"
 #include "kinoko/native_property_bridge.h"
@@ -15,6 +16,24 @@ namespace {
 using kinoko::script::pointer;
 using kinoko::script::address;
 namespace upstream = kinoko::script::upstream;
+
+using Runtime = kinoko::act::RuntimeRecord;
+using Stage = kinoko::act::StagePropertyAliases;
+constexpr int32_t stage_active = offsetof(Runtime, stage_active);
+enum class PlayerField { Boolean, Float, String, Integer };
+
+PlayerField player_field(int32_t offset) {
+    constexpr auto stage = offsetof(Runtime, stage_properties);
+    switch (offset) {
+    case stage_active:
+    case stage + offsetof(Stage, visible): return PlayerField::Boolean;
+    case stage + offsetof(Stage, offset_x):
+    case stage + offsetof(Stage, offset_y): return PlayerField::Float;
+    case stage + offsetof(Stage, name): return PlayerField::String;
+    default: return PlayerField::Integer;
+    }
+}
+
 template<class T> T read(const void* storage) {
     T value; std::memcpy(&value, storage, sizeof(value)); return value;
 }
@@ -150,35 +169,49 @@ extern "C" int32_t kinoko_c2dlayout_set_color(SQVM* id) {
 }
 extern "C" void* kinoko_acting_player_property(SQVM* id, int32_t* offset) {
     const auto target = descriptor(id, offset, false);
-    if (!target) return 0;
-    return *offset == 8 ? field(target, 8) : read<void*>(field(target, *offset));
+    if (!target) return nullptr;
+    auto* storage = field(target, *offset);
+    return *offset == stage_active ? storage : read<void*>(storage);
 }
-extern "C" int32_t kinoko_acting_player_get_property(SQVM* id) {
+extern "C" int32_t kinoko_acting_player_get_property(SQVM* vm) {
     int32_t offset = 0;
-    auto storage = kinoko_acting_player_property(id, &offset);
+    auto* storage = kinoko_acting_player_property(vm, &offset);
     if (!storage) return 0;
-    auto vm = id;
-    if (offset == 8 || offset == 132) sq_pushbool(vm, read<uint8_t>(storage) != 0);
-    else if (offset == 124 || offset == 128) sq_pushfloat(vm, read<SQFloat>(storage));
-    else if (offset == 148) sq_pushstring(vm, kinoko_string_data((const void*)(storage)), -1);
-    else sq_pushinteger(vm, read<SQInteger>(storage));
+    switch (player_field(offset)) {
+    case PlayerField::Boolean: sq_pushbool(vm, read<uint8_t>(storage) != 0); break;
+    case PlayerField::Float: sq_pushfloat(vm, read<SQFloat>(storage)); break;
+    case PlayerField::String: sq_pushstring(vm, kinoko_string_data(storage), -1); break;
+    case PlayerField::Integer: sq_pushinteger(vm, read<SQInteger>(storage)); break;
+    }
     return 1;
 }
-extern "C" int32_t kinoko_acting_player_set_property(SQVM* id) {
-    if (!id || sq_gettop(id) < 3) return 0;
+extern "C" int32_t kinoko_acting_player_set_property(SQVM* vm) {
+    if (!vm || sq_gettop(vm) < 3) return 0;
     int32_t offset = 0;
-    auto storage = kinoko_acting_player_property(id, &offset);
+    auto* storage = kinoko_acting_player_property(vm, &offset);
     if (!storage) return 0;
-    auto vm = id;
-    if (offset == 8 || offset == 132) {
-        SQBool value; sq_tobool(vm, 2, &value); write<uint8_t>(storage, value != 0);
-    } else if (offset == 148) {
+    switch (player_field(offset)) {
+    case PlayerField::Boolean: {
+        SQBool value;
+        sq_tobool(vm, 2, &value);
+        write<uint8_t>(storage, value != 0);
+        break;
+    }
+    case PlayerField::String: {
         const SQChar* value = nullptr;
         if (SQ_SUCCEEDED(sq_getstring(vm, 2, &value))) assign_string(storage, value);
-    } else if (offset == 124 || offset == 128) {
-        SQFloat value = 0; if (argument(vm, value)) write(storage, value);
-    } else {
-        SQInteger value = 0; if (argument(vm, value)) write(storage, value);
+        break;
+    }
+    case PlayerField::Float: {
+        SQFloat value = 0;
+        if (argument(vm, value)) write(storage, value);
+        break;
+    }
+    case PlayerField::Integer: {
+        SQInteger value = 0;
+        if (argument(vm, value)) write(storage, value);
+        break;
+    }
     }
     return 0;
 }

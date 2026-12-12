@@ -15,8 +15,6 @@ void kinoko_trace_squirrel_name(const char*, int32_t) {}
 }
 namespace {
 using namespace bridge_test;
-using Callback = int32_t(*)(SQVM*);
-int32_t callback_address(Callback cb) { return address(reinterpret_cast<void*>(cb)); }
 class Fixture final {
 public:
     explicit Fixture(HSQUIRRELVM vm) : vm(vm), instance(vm), methods(vm) {
@@ -29,7 +27,8 @@ public:
     unsigned char* object() { return native.data() + 1; } // Unaligned on purpose.
     unsigned char* aliased() { return alias.data() + 1; }
     void bind(const char* name, int32_t offset, SQFUNCTION cb) {
-        require(kinoko_sqrat_set_offset_closure((struct SQVM *)(vm), methods.data(), name, offset, (void *)(intptr_t)(address(reinterpret_cast<void*>(cb)))), "bind typed SQFUNCTION without an original code address");
+        require(kinoko_sqrat_set_offset_closure(vm, methods.data(), name, offset, reinterpret_cast<void*>(cb)),
+                "bind typed SQFUNCTION without an original code address");
     }
     void prepare(const char* name) {
         methods.push(); sq_pushstring(vm, name, -1);
@@ -115,15 +114,21 @@ void player_and_strings(HSQUIRRELVM vm) {
     Top restore(vm); const auto base = sq_gettop(vm); Fixture f(vm);
     f.bind("staging_get", 8, kinoko_acting_player_get_property); f.bind("staging_set", 8, kinoko_acting_player_set_property);
     f.bind("visible_get", 132, kinoko_acting_player_get_property); f.bind("visible_set", 132, kinoko_acting_player_set_property);
-    f.bind("float_get", 124, kinoko_acting_player_get_property); f.bind("float_set", 124, kinoko_acting_player_set_property);
+    f.bind("x_get", 124, kinoko_acting_player_get_property); f.bind("x_set", 124, kinoko_acting_player_set_property);
+    f.bind("y_get", 128, kinoko_acting_player_get_property); f.bind("y_set", 128, kinoko_acting_player_set_property);
     f.bind("int_get", 108, kinoko_acting_player_get_property); f.bind("int_set", 108, kinoko_acting_player_set_property);
     f.bind("name_get", 148, kinoko_acting_player_get_property); f.bind("name_set", 148, kinoko_acting_player_set_property);
     store(f.object() + 132, f.aliased()); store(f.object() + 124, f.aliased() + 4);
+    store(f.object() + 128, f.aliased() + 12);
     store(f.object() + 108, f.aliased() + 8); store(f.object() + 148, f.aliased() + 16);
     f.prepare("staging_set"); sq_pushbool(vm, SQFalse); f.call(2, false); require(!f.get_bool("staging_get"), "staging is direct byte not pointer");
     f.prepare("visible_set"); sq_pushbool(vm, SQTrue); f.call(2, false); require(f.get_bool("visible_get"), "visible is aliased byte");
-    f.set_float("float_set", -7.5f); require(f.get_float("float_get") == -7.5f, "player aliased float");
-    f.set_int("int_set", 800); require(f.get_int("int_get") == 800, "player aliased integer");
+    f.set_float("x_set", -7.5f);
+    f.set_int("int_set", 800);
+    f.set_float("y_set", 1.25f);
+    require(f.get_float("x_get") == -7.5f && f.get_float("y_get") == 1.25f,
+            "independent fractional player offsets");
+    require(f.get_int("int_get") == 800, "player aliased integer");
     auto name = f.aliased() + 16;
     std::memcpy(name, "inline", 7); store<uint32_t>(name + 16, 6); store<uint32_t>(name + 20, 15);
     require(f.get_string("name_get") == "inline", "legacy inline string field");
