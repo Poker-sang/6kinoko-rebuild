@@ -140,12 +140,23 @@ void api_contract() {
     map_result=0x101; require(kinoko_script_load_map("map")==1,"map true normalized");
     register_entry("create",kinoko_script_create_actor_entry,reinterpret_cast<const void*>(kinoko_script_create_actor));
     register_entry("setUpdate",kinoko_script_global_update_entry,reinterpret_cast<const void*>(kinoko_script_set_global_update));
-    evaluate(vm,"local f=function() {}; local e={}; local a=create(f,1.25,-2.5,3.0,e); if(typeof a!=\"table\") throw \"actor result\"; setUpdate(f,e);");
-    require(created==3,"actual VM native adapter");
-    evaluate(vm,"setUpdate(function() {});");
-    require(callback.closure.type==OT_CLOSURE,"single-argument global callback registration");
+    Pair created_actor(vm);
+    evaluate(vm, R"sq(
+        local init = function() {};
+        local environment = {};
+        local actor = create(init, 1.25, -2.5, 3.0, environment);
+        setUpdate(init, environment);
+        return actor;
+    )sq", &created_actor);
+    require(created == 3 && created_actor.get()._type == OT_TABLE &&
+            kinoko::script::data_bits(created_actor.get()) == kinoko::script::data_bits(env),
+            "VM adapter returns the actor's script table");
+    require(callback.closure.type == OT_CLOSURE && callback.environment.type == OT_TABLE,
+            "two-argument global callback registration");
     evaluate(vm,"setUpdate(null, {});");
     require(callback.closure.type==OT_NULL && callback.environment.type==OT_TABLE,"non closure restores default environment");
+    evaluate(vm,"setUpdate(function() {});");
+    require(callback.closure.type==OT_CLOSURE,"single-argument global callback registration");
     kinoko_sqplus_object_destroy(&callback.closure);
     kinoko_sqplus_object_destroy(&callback.environment);
     kinoko_sqplus_object_destroy(actor.script_object.data());
