@@ -365,17 +365,13 @@ static SQVM* kinoko_exchange_source_receiver(SQVM* vm) {
 __declspec(noinline) struct SQVM* kinoko_stack_vm(void) {
     if (kinoko_explicit_vm != 0)
         return kinoko_explicit_vm;
-    static int32_t null_stack_trace_count;
-    
-    if (kinoko_primary_vm != NULL) {
-        auto* vm = kinoko_primary_vm;
-        const auto stack = kinoko_sq_stack_snapshot(kinoko_primary_vm);
-        const uintptr_t stack_block = reinterpret_cast<uintptr_t>(stack.storage);
-        if ((stack_block == 0 || stack_block < 0x02000000u ||
-             stack_block >= 0x70000000u) &&
-            null_stack_trace_count < 16) {
-            kinoko_trace_i32("stack-vm-invalid", (int32_t)(intptr_t)vm);
-            kinoko_trace_i32("stack-vm-block", (int32_t)stack_block);
+    if (auto* vm = kinoko_primary_vm) {
+        static int32_t null_stack_trace_count;
+        const auto stack = kinoko_sq_stack_snapshot(vm);
+        // Win32 allocations have no fixed address range for VM stack storage.
+        if (!stack.storage && null_stack_trace_count < 16) {
+            kinoko_trace_i32("stack-vm-invalid", kinoko::legacy::address(vm));
+            kinoko_trace_i32("stack-vm-block", kinoko::legacy::address(stack.storage));
             kinoko_trace_i32("stack-vm-top", stack.top);
             kinoko_trace_i32("stack-vm-base", stack.base);
             kinoko_trace_i32("stack-vm-caller",
