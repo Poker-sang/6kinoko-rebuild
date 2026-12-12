@@ -1,5 +1,6 @@
 #include "kinoko/act_array.h"
 #include "kinoko/act_key_records.hpp"
+#include "kinoko/act_ownership.hpp"
 #include "kinoko/act_runtime.h"
 #include "kinoko/act_script_text.hpp"
 #include "kinoko/act_layer_storage.hpp"
@@ -45,22 +46,14 @@ void clone_list(KinokoActLayer* layer, kinoko::act::LayerStorageView source,
         if (!node || visited.size() >= 0x10000 || !visited.insert(node).second) throw std::bad_alloc();
         auto* original = load<KeyNode>(node).key;
         if (!original) throw std::bad_alloc();
-        using Clone = void* (__thiscall*)(void*);
-        const auto* methods = load<const unsigned char*>(original);
-        auto* copy = load<Clone>(methods + 5 * sizeof(void*))(original);
-        std::unique_ptr<void, decltype(&kinoko_destroy_cact_key)> owner(copy, kinoko_destroy_cact_key);
+        auto* copy = clone_owned(original);
+        std::unique_ptr<KinokoActKey, decltype(&kinoko_destroy_cact_key)> owner(copy, kinoko_destroy_cact_key);
         if (!copy || !kinoko_act_append_list(target.bytes(&LayerListRecord::head), copy)) throw std::bad_alloc();
         owner.release();
         target.set(&LayerListRecord::count, target.get(&LayerListRecord::count) + 1);
         // Timelines share the list representation, but have no layout pointer.
-        if (member == &LayerStorageRecord::keys) {
-            auto* layout = KeyView(copy).get(&KeyRecord::layout);
-            if (layout) {
-                using Bind = int32_t (__thiscall*)(KinokoActLayout*, KinokoActLayer*);
-                const auto* layout_methods = load<const unsigned char*>(layout);
-                load<Bind>(layout_methods + 6 * sizeof(void*))(layout, layer);
-            }
-        }
+        if (member == &LayerStorageRecord::keys)
+            bind_layout_to_layer(KeyView(copy).get(&KeyRecord::layout), layer);
     }
 }
 }

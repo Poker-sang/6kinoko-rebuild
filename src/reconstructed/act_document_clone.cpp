@@ -9,19 +9,11 @@
 
 namespace {
 using namespace kinoko::act;
-using kinoko::legacy::address;
 using kinoko::legacy::load;
 
 using DeleteDocument = DocumentDeleter;
 using DeleteResource = OwnedDeleter<KinokoActResource>;
 using DeleteLayer = OwnedDeleter<KinokoActLayer>;
-
-template<class Object, size_t Slot>
-Object *clone_virtual(Object *source) {
-    using Clone = Object *(__thiscall *)(Object *);
-    const auto *table = load<const unsigned char *>(source);
-    return load<Clone>(table + Slot * sizeof(void *))(source);
-}
 
 KinokoActDocument *clone_document(KinokoActDocument *source) {
     std::unique_ptr<KinokoActDocument, DeleteDocument> result(kinoko_act_document_create());
@@ -49,9 +41,9 @@ KinokoActDocument *clone_document(KinokoActDocument *source) {
          cursor += sizeof(KinokoActResource *)) {
         auto *resource = load<KinokoActResource *>(cursor);
         if (!resource) continue;
-        std::unique_ptr<KinokoActResource, DeleteResource> copy(clone_virtual<KinokoActResource, 9>(resource));
+        std::unique_ptr<KinokoActResource, DeleteResource> copy(clone_owned(resource));
         if (!copy) throw std::bad_alloc();
-        kinoko_act_array_append((void*)(output.bytes(&DocumentRecord::resources)), (void*)(copy.get()));
+        kinoko_act_array_append(output.bytes(&DocumentRecord::resources), copy.get());
         associations.add_resource(copy.release());
     }
     // 427BF0..427D05: layers dispatch +0x14; their key clones bind layouts.
@@ -60,9 +52,9 @@ KinokoActDocument *clone_document(KinokoActDocument *source) {
          cursor += sizeof(KinokoActLayer *)) {
         auto *layer = load<KinokoActLayer *>(cursor);
         if (!layer) continue;
-        std::unique_ptr<KinokoActLayer, DeleteLayer> copy(clone_virtual<KinokoActLayer, 5>(layer));
+        std::unique_ptr<KinokoActLayer, DeleteLayer> copy(clone_owned(layer));
         if (!copy) throw std::bad_alloc();
-        kinoko_act_array_append((void*)(output.bytes(&DocumentRecord::layers)), (void*)(copy.get()));
+        kinoko_act_array_append(output.bytes(&DocumentRecord::layers), copy.get());
         associations.add_layer(copy.release());
     }
     associations.bind(result.get());

@@ -49,7 +49,6 @@
 #include "kinoko/map_render.h"
 #include "kinoko/sprite.h"
 #include "kinoko/game_math.h"
-#include "kinoko/legacy_abi.h"
 #include <string>
 #include <memory>
 #include <windows.h>
@@ -59,9 +58,7 @@
 #include <cstring>
 #include <cstdlib>
 
-using kinoko::legacy::pointer;
 using kinoko::legacy::address;
-using kinoko::legacy::field;
 
 // Scalar archive reads shared by the native schema loaders.
 int32_t kinoko_act_read_u8(KinokoArchiveReader* reader_ptr, uint8_t *value)
@@ -241,16 +238,15 @@ int32_t kinoko_act_load_key(KinokoActKey* key, KinokoArchiveReader* reader_ptr,
 
 KinokoActKey* kinoko_act_make_key(KinokoArchiveReader* reader_ptr, int32_t version)
 {
-    auto destroy = [](KinokoActKey *key) { kinoko_destroy_cact_key((void*)(key)); };
-    std::unique_ptr<KinokoActKey, decltype(destroy)> key(
-        static_cast<KinokoActKey *>(std::calloc(1u, sizeof(kinoko::act::KeyRecord))), destroy);
-    if (!key) return 0;
+    std::unique_ptr<KinokoActKey, decltype(&kinoko_destroy_cact_key)> key(
+        static_cast<KinokoActKey*>(std::calloc(1, sizeof(kinoko::act::KeyRecord))), kinoko_destroy_cact_key);
+    if (!key) return nullptr;
     kinoko::act::KeyView record(key.get());
     record.set(&kinoko::act::KeyRecord::methods, kinoko_act_host_symbols()->key_vtable);
     auto name = record.view(&kinoko::act::KeyRecord::script_name);
     name.set(&kinoko::legacy::StringRecord::length, uint32_t{0});
     name.set(&kinoko::legacy::StringRecord::capacity, uint32_t{15});
-    if (!kinoko_act_load_key((KinokoActKey*)(key.get()), reader_ptr, version)) return 0;
+    if (!kinoko_act_load_key(key.get(), reader_ptr, version)) return nullptr;
     return key.release();
 }
 
@@ -279,22 +275,20 @@ int32_t kinoko_act_load_layer(KinokoActLayer* layer, KinokoArchiveReader* reader
             kinoko_trace_i32("act:unsupported-key", (int32_t)type);
             return 0;
         }
-        auto *key = reinterpret_cast<KinokoActKey*>(kinoko_act_make_key(reader_ptr, version));
-        if (!key || !kinoko_act_append_list(layer_record.bytes(&kinoko::act::LayerKeys::key_head), (void*)(key))) {
-            kinoko_destroy_cact_key((void*)(key));
+        auto* key = kinoko_act_make_key(reader_ptr, version);
+        if (!key || !kinoko_act_append_list(layer_record.bytes(&kinoko::act::LayerKeys::key_head), key)) {
+            kinoko_destroy_cact_key(key);
             kinoko_trace("act:layer-key-load-failed");
             return 0;
         }
         // 41F8B9 binds every newly read layout to its containing layer before
         // the next key. Resource association may happen later during ACT load.
         auto *layout = kinoko::act::KeyView(key).get(&kinoko::act::KeyRecord::layout);
-        if (layout) kinoko_call_thiscall1_result(layout,
-            field<void*>(field<int32_t>(address(layout)) + 24), address(layer));
+        kinoko::act::bind_layout_to_layer(layout, layer);
         kinoko_trace_squirrel_name(
             "act:key-script", address(kinoko_string_data(kinoko::act::KeyView(key).bytes(&kinoko::act::KeyRecord::script_name))));
         kinoko_trace_i32("act:key-layout", address(layout));
-        if (layout && field<int32_t>(address(layout)) ==
-                address(kinoko_act_host_symbols()->map_layout_vtable)) {
+        if (layout && kinoko::legacy::load<const void*>(layout) == kinoko_act_host_symbols()->map_layout_vtable) {
             const auto placement = kinoko::native::RecordView<kinoko::map::LayoutRecord>(layout).get(&kinoko::map::LayoutRecord::placements);
             auto key_begin = reinterpret_cast<uintptr_t>(placement.begin);
             auto key_end = reinterpret_cast<uintptr_t>(placement.end);
@@ -485,20 +479,18 @@ int32_t kinoko_act_load_mcd(KinokoActResource* resource, const char *file_name) 
     return load_chip_archive(resource, file_name);
 }
 
-extern "C" int32_t __fastcall kinoko_method_unload_resource_texture(KinokoActResource* receiver, void *) {
-    auto *resource = receiver;
+extern "C" int32_t __fastcall kinoko_method_unload_resource_texture(KinokoActResource* resource, void *) {
     if (!resource) return 0;
     kinoko::act::TextureResourceFields fields(resource);
     const auto handle = fields.get(&kinoko::act::TextureResourceRecord::texture);
-    if (!kinoko_act_release_cloned_texture(receiver) &&
+    if (!kinoko_act_release_cloned_texture(resource) &&
         !fields.get(&kinoko::act::TextureResourceRecord::borrows_texture) && handle)
         kinoko_texture_release(handle);
     fields.set(&kinoko::act::TextureResourceRecord::texture, int32_t{0});
     return 1;
 }
 
-extern "C" int32_t __fastcall kinoko_method_load_chip_resource(KinokoActResource* receiver, void *, const char *prefix) {
-    auto *resource = receiver;
+extern "C" int32_t __fastcall kinoko_method_load_chip_resource(KinokoActResource* resource, void *, const char *prefix) {
     if (!resource) return 0;
     kinoko::act::ChipResourceFields fields(resource);
     const char *name = kinoko_string_data(
@@ -509,12 +501,9 @@ extern "C" int32_t __fastcall kinoko_method_load_chip_resource(KinokoActResource
         std::string base(prefix ? prefix : "");
         if (!base.empty() && base.back() != '/' && base.back() != '\\') base += '/';
         const std::string path = base + name;
-        auto destroy = [](KinokoActResource *value) {
-            kinoko_destroy_cact_resource((KinokoActResource*)(value));
-        };
-        std::unique_ptr<KinokoActResource, decltype(destroy)> temporary(
+        std::unique_ptr<KinokoActResource, decltype(&kinoko_destroy_cact_resource)> temporary(
             static_cast<KinokoActResource *>(std::calloc(1, sizeof(kinoko::act::ChipResourceRecord))),
-            destroy);
+            kinoko_destroy_cact_resource);
         if (!temporary) return 0;
         kinoko::act::ChipResourceFields scratch(temporary.get());
         scratch.set(&kinoko::act::ChipResourceRecord::methods,
@@ -529,7 +518,7 @@ extern "C" int32_t __fastcall kinoko_method_load_chip_resource(KinokoActResource
         if (!load_chip_archive(temporary.get(), path.c_str())) return 0;
         kinoko_string_assign_cstr(reinterpret_cast<int32_t *>(
             fields.bytes(&kinoko::act::ChipResourceRecord::loaded_path)), base.c_str());
-        if (kinoko_act_release_chip_data(receiver))
+        if (kinoko_act_release_chip_data(resource))
             kinoko_mcd_free(fields.get(&kinoko::act::ChipResourceRecord::data));
         fields.set(&kinoko::act::ChipResourceRecord::data,
             scratch.get(&kinoko::act::ChipResourceRecord::data));
@@ -539,8 +528,7 @@ extern "C" int32_t __fastcall kinoko_method_load_chip_resource(KinokoActResource
     } catch (...) { return 0; }
 }
 
-extern "C" int32_t __fastcall kinoko_method_load_resource_texture(KinokoActResource* receiver, void *, const char *prefix) {
-    auto *resource = receiver;
+extern "C" int32_t __fastcall kinoko_method_load_resource_texture(KinokoActResource* resource, void *, const char *prefix) {
     if (!resource) return 0;
     kinoko::act::TextureResourceFields fields(resource);
     const char *name = kinoko_string_data(
@@ -550,7 +538,9 @@ extern "C" int32_t __fastcall kinoko_method_load_resource_texture(KinokoActResou
     try {
         std::string path(prefix && *prefix ? prefix : "./");
         if (path.back() != '/' && path.back() != '\\') path += '/';
-        kinoko_call_thiscall0(resource, field<void *>(address(kinoko::legacy::load<const void*>(receiver)) + 44));
+        using Unload = int32_t (__thiscall *)(KinokoActResource*);
+        const auto* methods = static_cast<const unsigned char*>(fields.get(&kinoko::act::TextureResourceRecord::methods));
+        kinoko::legacy::load<Unload>(methods + 11 * sizeof(void*))(resource);
         fields.set(&kinoko::act::TextureResourceRecord::borrows_texture, uint8_t{0});
         path += name;
         // 431D80 joins prefix/name; 40E540 appends each suffix.
@@ -582,7 +572,7 @@ KinokoActResource* kinoko_act_make_resource(KinokoArchiveReader* reader_ptr, uin
 {
     if (type == kinoko::mesh::resource_type()) {
         auto *mesh = kinoko::mesh::create_resource();
-        if (mesh && !kinoko::mesh::read_resource_properties(mesh, (KinokoArchiveReader**)(uintptr_t)(&reader_ptr), 1)) {
+        if (mesh && !kinoko::mesh::read_resource_properties(mesh, &reader_ptr, 1)) {
             kinoko::mesh::clear_resource(mesh);
             std::free(mesh);
             return 0;
@@ -591,19 +581,17 @@ KinokoActResource* kinoko_act_make_resource(KinokoArchiveReader* reader_ptr, uin
     }
     // 449C50 registers the render target's raw RTTI name in the same factory.
     static const char target_name[] = ".?AVCActRenderTarget@@";
-    static const auto target_type = static_cast<uint32_t>(kinoko_boost_hash_range((const char*)(uintptr_t)(address(target_name)), (const char*)(uintptr_t)(address(target_name + sizeof(target_name) - 1))));
+    static const auto target_type = static_cast<uint32_t>(
+        kinoko_boost_hash_range(target_name, target_name + sizeof(target_name) - 1));
     const bool render_target = type == target_type;
     const bool texture = type == 0xc6fdb98au || render_target;
     if (!texture && type != 0xfbaaf527u) {
         kinoko_trace_i32("act:unsupported-resource", static_cast<int32_t>(type));
         return 0;
     }
-    auto destroy = [](KinokoActResource *value) {
-        kinoko_destroy_cact_resource((KinokoActResource*)(value));
-    };
-    std::unique_ptr<KinokoActResource, decltype(destroy)> resource(
+    std::unique_ptr<KinokoActResource, decltype(&kinoko_destroy_cact_resource)> resource(
         static_cast<KinokoActResource *>(std::calloc(1, sizeof(kinoko::act::TextureResourceRecord))),
-        destroy);
+        kinoko_destroy_cact_resource);
     if (!resource) return 0;
     auto name = kinoko::act::TextureResourceFields(resource.get()).view(
         &kinoko::act::TextureResourceRecord::name);
@@ -631,10 +619,10 @@ KinokoActResource* kinoko_act_make_resource(KinokoArchiveReader* reader_ptr, uin
         fields.set(&kinoko::act::ChipResourceRecord::unknown60, uint32_t{15});
     }
     const auto loaded = render_target
-        ? kinoko_act_read_render_target_properties(resource.get(), (KinokoArchiveReader**)(uintptr_t)(&reader_ptr), 1)
+        ? kinoko_act_read_render_target_properties(resource.get(), &reader_ptr, 1)
         : !texture
-        ? kinoko_act_read_chip_properties(resource.get(), (KinokoArchiveReader**)(uintptr_t)(&reader_ptr), 1)
-        : kinoko_act_read_texture_properties(resource.get(), (KinokoArchiveReader**)(uintptr_t)(&reader_ptr), 1);
+        ? kinoko_act_read_chip_properties(resource.get(), &reader_ptr, 1)
+        : kinoko_act_read_texture_properties(resource.get(), &reader_ptr, 1);
     if (!loaded) {
         kinoko_trace("act:resource-properties-failed");
         return 0;
@@ -668,14 +656,13 @@ int32_t kinoko_act_load(KinokoActDocument* this_ptr, KinokoArchiveReader* reader
         return 0;
     }
     kinoko::act::DocumentView view(this_ptr);
-    const auto layer_slot = address(view.bytes(&kinoko::act::DocumentRecord::layers));
+    auto* layer_slot = view.bytes(&kinoko::act::DocumentRecord::layers);
     if (!kinoko_act_read_u32(reader_ptr, &layer_count) ||
         layer_count > 0x10000) {
         kinoko_trace("act:layer-vector-failed");
         return 0;
     }
     kinoko::act::DocumentLoadAssociations associations;
-    auto *document = this_ptr;
     for (index = 0; index < layer_count; ++index) {
         if (!kinoko_act_read_u32(reader_ptr, &type) ||
             type != 0x2618cf18u) {
@@ -683,15 +670,15 @@ int32_t kinoko_act_load(KinokoActDocument* this_ptr, KinokoArchiveReader* reader
             return 0;
         }
         std::unique_ptr<KinokoActLayer, kinoko::act::OwnedDeleter<KinokoActLayer>> pending(
-            reinterpret_cast<KinokoActLayer*>(kinoko_act_make_layer()));
+            kinoko_act_make_layer());
         auto *layer = pending.get();
-        if (!layer || !kinoko_act_load_layer((KinokoActLayer*)(layer), reader_ptr, version)) {
+        if (!layer || !kinoko_act_load_layer(layer, reader_ptr, version)) {
             kinoko_trace("act:layer-load-failed");
             return 0;
         }
         // 4295D0 appends; replacing the backing span loses previously owned
         // objects on a second load and exposes reserved slots after failure.
-        kinoko_act_array_append((void*)(uintptr_t)(layer_slot), (void*)(layer));
+        kinoko_act_array_append(layer_slot, layer);
         pending.release(); // document owns it even if association insertion throws
         associations.add_layer(layer);
         if (index < 8) {
@@ -703,8 +690,8 @@ int32_t kinoko_act_load(KinokoActDocument* this_ptr, KinokoArchiveReader* reader
         }
     }
     // 428310..428346: resolve parents before even reading resource_count.
-    associations.bind_loaded_parents(document, layer_count);
-    const auto resource_slot = address(view.bytes(&kinoko::act::DocumentRecord::resources));
+    associations.bind_loaded_parents(this_ptr, layer_count);
+    auto* resource_slot = view.bytes(&kinoko::act::DocumentRecord::resources);
     if (!kinoko_act_read_u32(reader_ptr, &resource_count) ||
         resource_count > 0x10000) {
         kinoko_trace("act:resource-vector-failed");
@@ -717,10 +704,10 @@ int32_t kinoko_act_load(KinokoActDocument* this_ptr, KinokoArchiveReader* reader
             return 0;
         }
         std::unique_ptr<KinokoActResource, kinoko::act::OwnedDeleter<KinokoActResource>> pending(
-            reinterpret_cast<KinokoActResource*>(kinoko_act_make_resource(reader_ptr, type)));
+            kinoko_act_make_resource(reader_ptr, type));
         auto *resource = pending.get();
         if (!resource) return 0;
-        kinoko_act_array_append((void*)(uintptr_t)(resource_slot), (void*)(resource));
+        kinoko_act_array_append(resource_slot, resource);
         pending.release();
         associations.add_resource(resource);
         if (index < 8) {
@@ -729,11 +716,11 @@ int32_t kinoko_act_load(KinokoActDocument* this_ptr, KinokoArchiveReader* reader
                 identity.get(&kinoko::act::ResourceIdentityRecord::id));
             // The +40 word is diagnostic only; resource subclasses differ here.
             kinoko_trace_i32("act:resource-texture",
-                field<int32_t>(address(resource) + 40));
+                kinoko::legacy::load<int32_t>(reinterpret_cast<const unsigned char*>(resource) + 40));
         }
     }
     kinoko_trace_i32("act:loaded-layers", (int32_t)layer_count);
     kinoko_trace_i32("act:loaded-resources", (int32_t)resource_count);
-    associations.bind_resources(document, layer_count);
+    associations.bind_resources(this_ptr, layer_count);
     return 1;
 }

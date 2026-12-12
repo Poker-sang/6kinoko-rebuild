@@ -1,5 +1,6 @@
 #include "kinoko/act_host.h"
 #include "kinoko/act_key_records.hpp"
+#include "kinoko/act_ownership.hpp"
 #include "kinoko/act_runtime.h"
 #include "kinoko/legacy_memory.hpp"
 #include <cstdlib>
@@ -26,9 +27,7 @@ extern "C" KinokoActKey* __fastcall kinoko_method_clone_act_key(KinokoActKey* so
     output_name.assign(input_name.data(),input_name.length());
     if (output_name.length()!=input_name.length()) return nullptr;
     if (auto* layout=input.get(&KeyRecord::layout)) {
-        const auto* methods=kinoko::legacy::load<const unsigned char*>(layout);
-        using Clone=KinokoActLayout* (__thiscall*)(KinokoActLayout*);
-        auto* copy = kinoko::legacy::load<Clone>(methods+5*sizeof(void*))(layout);
+        auto* copy = clone_owned(layout);
         if (!copy) return nullptr; // Reject the key so layer/document cloning can unwind.
         output.set(&KeyRecord::layout, copy);
     }

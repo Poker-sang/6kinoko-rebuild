@@ -9,7 +9,17 @@
 namespace kinoko::act {
 using LayerView = kinoko::native::RecordView<LayerAssociationRecord>;
 using kinoko::legacy::load;
-using kinoko::legacy::address;
+
+namespace {
+void bind_resource(KinokoActLayer* layer, const std::map<int32_t, KinokoActResource*>& resources) {
+    const LayerView view(layer);
+    const auto found = resources.find(view.get(&LayerAssociationRecord::resource_id));
+    if (found == resources.end()) return; // A missing resource leaves the layer untouched.
+    using SetResource = int32_t (__thiscall *)(KinokoActLayer*, KinokoActResource*);
+    const auto* table = static_cast<const unsigned char*>(view.get(&LayerAssociationRecord::vtable));
+    load<SetResource>(table + 6 * sizeof(void*))(layer, found->second);
+}
+}
 
 void DocumentLoadAssociations::add_layer(KinokoActLayer *layer) {
     layers_.emplace(LayerView(layer).get(&LayerAssociationRecord::layer_id), layer);
@@ -44,22 +54,16 @@ void DocumentLoadAssociations::bind_loaded_parents(KinokoActDocument *document, 
         child.set(&LayerAssociationRecord::parent_id, int32_t{-1});
         if (parent) {
             const LayerView parent_view(parent);
-            kinoko_act_array_append((void*)(parent_view.bytes(&LayerAssociationRecord::children)), (void*)(layer));
+            kinoko_act_array_append(parent_view.bytes(&LayerAssociationRecord::children), layer);
             child.set(&LayerAssociationRecord::parent_id, parent_view.get(&LayerAssociationRecord::layer_id));
         }
         child.set(&LayerAssociationRecord::parent, parent);
     }
 }
 void DocumentLoadAssociations::bind_resources(KinokoActDocument *document, uint32_t count) const {
-    using SetResource = int32_t (__thiscall *)(KinokoActLayer *, KinokoActResource *);
-    for (uint32_t i = 0; i != count; ++i) {
-        auto *layer = layer_at(DocumentView(document).get(&DocumentRecord::layers), i);
-        const LayerView view(layer);
-        const auto found = resources_->find(view.get(&LayerAssociationRecord::resource_id));
-        if (found == resources_->end()) continue; // original leaves fields untouched
-        const auto *table = static_cast<const unsigned char *>(view.get(&LayerAssociationRecord::vtable));
-        load<SetResource>(table + 6 * sizeof(void *))(layer, found->second);
-    }
+    const DocumentView doc(document);
+    for (uint32_t i = 0; i != count; ++i)
+        bind_resource(layer_at(doc.get(&DocumentRecord::layers), i), *resources_);
 }
 
 void DocumentCloneAssociations::add_layer(KinokoActLayer *layer) {
@@ -69,17 +73,12 @@ void DocumentCloneAssociations::add_resource(KinokoActResource *resource) {
     resources_.emplace(load<ResourceIdentityRecord>(resource).id, resource);
 }
 void DocumentCloneAssociations::bind(KinokoActDocument *document) {
-    using SetResource = int32_t (__thiscall *)(KinokoActLayer *, KinokoActResource *);
     const DocumentView doc(document);
     for (int32_t i = 0; i < layer_distance(doc.get(&DocumentRecord::layers)); ++i) {
         auto *layer = layer_at(doc.get(&DocumentRecord::layers), i);
         const LayerView view(layer);
         // 427D49..427DAF: resource callback precedes this layer's hierarchy.
-        const auto found = resources_.find(view.get(&LayerAssociationRecord::resource_id));
-        if (found != resources_.end()) {
-            const auto *table = static_cast<const unsigned char *>(view.get(&LayerAssociationRecord::vtable));
-            load<SetResource>(table + 6 * sizeof(void *))(layer, found->second);
-        }
+        bind_resource(layer, resources_);
         if (auto *parent = view.get(&LayerAssociationRecord::parent)) {
             const auto id = LayerView(parent).get(&LayerAssociationRecord::layer_id);
             view.set(&LayerAssociationRecord::parent, layers_[id]);
