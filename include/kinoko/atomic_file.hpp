@@ -19,8 +19,10 @@ public:
     explicit AtomicFile(const char* path) noexcept {
         if (!path || !*path) return;
         try {
-            target_ = path;
-            const auto directory = std::filesystem::path(target_).parent_path();
+            // Commit and cleanup must use the same directory as the original open.
+            const auto target = std::filesystem::absolute(path);
+            target_ = target.string();
+            const auto directory = target.parent_path();
             const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
             static std::atomic<uint64_t> sequence{0};
             for (unsigned attempt = 0; attempt < 64; ++attempt) {

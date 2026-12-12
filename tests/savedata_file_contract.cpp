@@ -46,7 +46,6 @@ public:
 // Never touch the original game's marisa[A-C].dat. Each run gets its own directory.
 class Files {
     std::string directory;
-    std::vector<std::string> paths;
 public:
     Files() {
         char temp[MAX_PATH], unique[MAX_PATH];
@@ -55,9 +54,7 @@ public:
         require(DeleteFileA(unique) && CreateDirectoryA(unique,nullptr), "temp directory");
         directory=unique;
     }
-    std::string path(const char* name) {
-        paths.push_back(directory+"\\"+name); return paths.back();
-    }
+    std::string path(const char* name) const { return directory + "\\" + name; }
     ~Files() { std::printf("Retained savedata fixtures: %s\n", directory.c_str()); }
 };
 void evaluate(HSQUIRRELVM vm, const char* source) {
@@ -147,6 +144,21 @@ void check_atomic_writes(Files& files) {
         require(!writer.commit(),"file cannot replace a nonempty directory");
     }
     require(read_bytes(marker)==original,"replacement failure preserves destination");
+    {
+        namespace fs = std::filesystem;
+        const auto previous = fs::current_path();
+        const auto target = files.path("retained.dat");
+        fs::current_path(fs::path(target).parent_path());
+        bool committed;
+        {
+            kinoko::io::AtomicFile writer("retained.dat"), abandoned("abandoned.dat");
+            fs::current_path(blocked);
+            committed = abandoned && writer.write("new", 3) && writer.commit();
+        }
+        fs::current_path(previous);
+        require(committed && read_bytes(target) == replacement, "relative save stays in the opening directory");
+        require(read_bytes(marker) == original, "directory changes cannot redirect replacement");
+    }
     for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(path).parent_path()))
         require(entry.path().filename().string().rfind(".kinoko-save-",0)!=0,
             "staged files close and retire on every path");
