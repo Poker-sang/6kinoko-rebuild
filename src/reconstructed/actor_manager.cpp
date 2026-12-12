@@ -88,12 +88,12 @@ extern "C" KinokoActor *kinoko_actor_manager_create(KinokoActorManager *manager,
     view.set(&ActorRecord::pool_handle,handle);
     view.set(&ActorRecord::owner_references,int32_t{1});
     if (initial_data) kinoko_actor_set_init_data(actor,initial_data);
-    // 463CB6 explicitly retires the handle when initialization fails.
-    if (!kinoko_actor_initialize(actor,manager,callback,x,y,z,argument)) {
-        pool_methods(pool).retire(pool,handle);
+    // The acquired handle is owned by the manager only after insertion.
+    if (!kinoko_actor_initialize(actor, manager, callback, x, y, z, argument) ||
+        !insert_actor(state, view)) {
+        pool_methods(pool).retire(pool, handle);
         return nullptr;
     }
-    if (!insert_actor(state,view)) return nullptr;
     return actor;
 }
 
@@ -101,11 +101,11 @@ extern "C" int32_t kinoko_actor_manager_reindex(KinokoActorManager *manager,Kino
     if (!manager || !actor) return 0;
     const ManagerView state(manager);
     const ActorView view(actor);
-    if (auto *entry=view.get(&ActorRecord::priority_entry)) {
-        kinoko_actor_priority_erase(state.bytes(&ManagerPrefix::actors),entry);
-        view.set(&ActorRecord::priority_entry,static_cast<void *>(nullptr));
-    }
-    return insert_actor(state,view);
+    auto* entry = view.get(&ActorRecord::priority_entry);
+    if (!entry) return insert_actor(state, view);
+    reposition_priority(state.bytes(&ManagerPrefix::actors), entry, view.get(&ActorRecord::priority));
+    state.set(&ManagerPrefix::cleanup_pending, uint8_t{1});
+    return 1;
 }
 
 extern "C" void *kinoko_actor_manager_clear_actors(KinokoActorManager *manager) {
@@ -116,6 +116,7 @@ extern "C" void *kinoko_actor_manager_clear_actors(KinokoActorManager *manager) 
     for (auto *entry=kinoko_actor_priority_first(index);entry!=sentinel;) {
         if (auto *actor=kinoko_actor_priority_value(entry)) {
             const ActorView view(actor);
+            view.set(&ActorRecord::priority_entry, static_cast<void*>(nullptr));
             const auto references=view.get(&ActorRecord::owner_references)-1;
             view.set(&ActorRecord::owner_references,references);
             if (!references) retire(state,view);
@@ -165,7 +166,8 @@ extern "C" int32_t kinoko_actor_manager_refresh(KinokoActorManager *manager) {
         // 463DAA exposes the pending actor in the output slot during destruction.
         actors[count]=actor;
         if (view.get(&ActorRecord::release_pending)) {
-            entry=kinoko_actor_priority_erase_next(index,view.get(&ActorRecord::priority_entry));
+            entry = kinoko_actor_priority_erase_next(index, entry);
+            view.set(&ActorRecord::priority_entry, static_cast<void*>(nullptr));
             retire(state,view); // deferred release does not decrement refcount
             state.set(&ManagerPrefix::iteration_count,state.get(&ManagerPrefix::iteration_count)-1);
         } else {

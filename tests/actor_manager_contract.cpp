@@ -27,6 +27,7 @@ KinokoActor *__fastcall acquire_pool(KinokoActorPool *,void *,uint32_t *handle) 
     *handle=next_handle; return actor_at(next_handle++-1);
 }
 int32_t __fastcall retire_pool(KinokoActorPool *,void *,uint32_t handle) {
+    require(!actors.at(handle - 1).priority_entry);
     retired.push_back(handle);
     if (observe_retirement) {
         retirement_counts.push_back(manager.iteration_count);
@@ -113,7 +114,9 @@ int main() {
     CHECK(layers[1].begin==1 && layers[1].end==3);
     CHECK(layers[2].begin==3 && layers[2].end==4);
     CHECK(layers[3].begin==4 && layers[3].end==5);
+    const auto priority_entry = actors[2].priority_entry;
     CHECK(kinoko_actor_manager_reindex(receiver(),actor_at(2)));
+    CHECK(actors[2].priority_entry == priority_entry);
     CHECK(kinoko_actor_manager_refresh(receiver())==5);
     CHECK(manager.iteration.begin[1]==actor_at(4) && manager.iteration.begin[2]==actor_at(2));
     CHECK(!kinoko_actor_manager_render_layer(receiver(), nullptr, 4));
@@ -140,12 +143,11 @@ int main() {
     CHECK(actors[2].owner_references==1); // deferred retirement is not owner-list decrement
     actors[1].owner_references=2;
     kinoko_actor_manager_reset(receiver());
-    CHECK(actors[1].owner_references==1 && manager.iteration_count==0);
+    CHECK(actors[1].owner_references==1 && manager.iteration_count==0 && !actors[1].priority_entry);
     CHECK((retired==std::vector<int>{3,4,1,5}));
     const auto old_end=layers[3].end;
     CHECK(kinoko_actor_manager_refresh(receiver())==0 && manager.cleanup_pending);
     CHECK(layers[3].end==old_end); // empty refresh does not publish new ranges
-    actors[0].priority_entry=nullptr;
     actors[0].owner_references=1; actors[0].priority=0;
     CHECK(kinoko_actor_manager_reindex(receiver(),actor_at(0)));
     layers[0].begin=17;
@@ -162,7 +164,7 @@ int main() {
     CHECK(retired.back()==1 && retired.size()==7); // 463CB6 failure cleanup
     // Restart from inside update stops this frame's remaining actor work.
     mutate=false; clear_during_tick=true; steps.clear(); motions.clear();
-    actors[0].priority_entry=nullptr; actors[0].owner_references=1;
+    actors[0].owner_references=1;
     actors[0].update_group=1; manager.update_mask=1;
     CHECK(kinoko_actor_manager_reindex(receiver(),actor_at(0)));
     CHECK(kinoko_actor_manager_update(receiver(),nullptr)==0);

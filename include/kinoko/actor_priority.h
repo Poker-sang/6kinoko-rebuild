@@ -16,4 +16,8 @@ void *kinoko_actor_priority_insert_ordered(void *index, KinokoActor *actor, int3
 void *kinoko_actor_priority_erase_next(void *index, void *entry);
 #ifdef __cplusplus
 }
+namespace kinoko::actor {
+// Reinsert after equal priorities without changing the borrowed entry token.
+void reposition_priority(void* index, void* entry, int32_t priority);
+}
 #endif
