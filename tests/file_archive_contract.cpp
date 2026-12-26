@@ -120,6 +120,11 @@ int main() {
     CHECK(store.mount(store.archives().front().summary().path,error));
     const auto latest=store.find(entry);
     CHECK(store.archive_count()==2 && store.entry_count()==1 && latest && latest->archive_index==1);
+    kinoko::DatArchive archive;
+    CHECK(archive.open(dat.path,0,error));
+    CHECK(archive.open(archive.summary().path,1,error));
+    CHECK(archive.entries().size()==1 && archive.entries().front().archive_index==1 &&
+          archive.entries().front().path==entry);
 
     // Exercise both path registration and later index allocations. An opened
     // archive remains registered after a failure once its path is published.

@@ -106,9 +106,9 @@ std::string normalize_asset_path(std::string_view path) {
 bool DatArchive::open(const std::filesystem::path& path,
                       std::uint32_t archive_index,
                       std::string& error) {
+    // Reopening from summary().path must capture the path before resetting it.
+    summary_ = ArchiveSummary{path};
     entries_.clear();
-    summary_ = {};
-    summary_.path = path;
 
     std::error_code file_error;
     const std::uint64_t file_size = std::filesystem::file_size(path, file_error);
