@@ -33,6 +33,19 @@ template<class T> void write(void* bytes, const T& value) {
 }
 unsigned char* bytes(void* storage) { return static_cast<unsigned char*>(storage); }
 HSQOBJECT empty() { HSQOBJECT value; sq_resetobject(&value); return value; }
+void assign_callback(void* slot, ActCallback next) {
+    const auto previous = read<ActCallback>(slot);
+    if (next.closure._type == OT_NULL) {
+        if (previous.closure._type == OT_NULL) return;
+        next.vm = previous.vm;
+    } else {
+        upstream::sqrat_retain_function(next.vm, next.environment, next.closure);
+    }
+    // A release hook can read or replace this slot before the destructor returns.
+    write(slot, next);
+    if (previous.vm && previous.closure._type != OT_NULL)
+        upstream::sqrat_release_function(previous.vm, previous.environment, previous.closure);
+}
 class TrimStack final {
 public:
     explicit TrimStack(HSQUIRRELVM vm) : vm_(vm), top_(sq_gettop(vm)) {}
@@ -118,22 +131,14 @@ extern "C" int32_t kinoko_create_unbound_instance(struct SQVM* id, const int32_t
     return result._type == OT_INSTANCE && data_bits(result) != 0;
 }
 extern "C" void kinoko_release_act_callback(void* record) {
-    if (!record) return;
-    auto callback = read<ActCallback>(record);
-    if (callback.closure._type == OT_NULL) return;
-    if (callback.vm) upstream::sqrat_release_function(callback.vm,
-        callback.environment, callback.closure);
-    callback.environment = empty(); callback.closure = empty();
-    write(record, callback);
+    if (record) assign_callback(record, {nullptr, empty(), empty()});
 }
-extern "C" void kinoko_copy_act_callback(struct SQVM* id, void* script, int32_t offset, void* global, const char* name) {
-    auto vm = id;
+extern "C" void kinoko_copy_act_callback(SQVM* vm, void* script, int32_t offset, void* global, const char* name) {
     if (!vm || !script || !global || !name) return;
     auto* destination = bytes(script) + offset;
     kinoko_release_act_callback(destination);
-    auto callback = read<ActCallback>(destination);
     int32_t pair[2]; write(pair, empty());
-    const auto found = kinoko_sqrat_get((void *)(intptr_t)(global), name, (void *)(pair));
+    const auto found = kinoko_sqrat_get(global, name, pair);
     // Only metadata diagnostics: no additional scripted lookup or path dereference.
     kinoko_trace_i32("act:copy-update-script", address(script));
     kinoko_trace_i32("act:copy-update-result", found);
@@ -141,13 +146,11 @@ extern "C" void kinoko_copy_act_callback(struct SQVM* id, void* script, int32_t 
     // A present null slot disables the callback. Sqrat's Function destructor
     // skips null closures, so retaining its environment here would leak it.
     if (found && closure._type != OT_NULL) {
-        callback.vm = id;
-        callback.environment = read<HSQOBJECT>(bytes(global) + 8);
-        callback.closure = closure;
-        upstream::sqrat_retain_function(vm, callback.environment, callback.closure);
-        write(destination, callback);
+        const auto environment = read<HSQOBJECT>(bytes(global) + offsetof(kinoko::act::LayerObjectRecord, value));
+        // _get may have populated the destination since the initial clear.
+        assign_callback(destination, {vm, environment, closure});
     }
-    kinoko_sqrat_release_pair((struct SQVM *)(intptr_t)(id), pair);
+    kinoko_sqrat_release_pair(vm, pair);
 }
 extern "C" int32_t kinoko_bind_act_resource_root(void* resource, SQVM* vm, const int32_t* pair) {
     if (!resource || !vm || !pair) return 0;
@@ -155,11 +158,11 @@ extern "C" int32_t kinoko_bind_act_resource_root(void* resource, SQVM* vm, const
     if (incoming._type != OT_TABLE || !data_bits(incoming)) return 0;
     auto* storage = bytes(resource) + resource_root_offset;
     auto previous = read<ResourceRoot>(storage);
-    // Acquire first for self-binding. The old VM may use a different reference table.
+    // Acquire first for self-binding and let release hooks see the new VM and root.
     sq_addref(vm, &incoming);
+    write(storage, ResourceRoot{vm, incoming});
     if (previous.vm && (previous.root._type & SQOBJECT_REF_COUNTED) && data_bits(previous.root))
         sq_release(previous.vm, &previous.root);
-    write(storage, ResourceRoot{vm, incoming});
     kinoko_trace_i32("450e30:root-resource", address(resource));
     kinoko_trace_i32("450e30:root-vm", address(vm));
     return 1;

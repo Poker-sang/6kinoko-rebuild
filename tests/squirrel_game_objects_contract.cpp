@@ -47,6 +47,30 @@ void erase_slot(HSQUIRRELVM vm, const Pair& object, const char* name) {
     Top restore(vm); object.push(); sq_pushstring(vm,name,-1);
     require(SQ_SUCCEEDED(sq_deleteslot(vm,-2,SQFalse)),"delete test slot");
 }
+// Read the byte-backed slot while the old table is being destroyed.
+struct ReleaseWatch {
+    inline static ReleaseWatch* active = nullptr;
+    const void* slot;
+    HSQOBJECT seen{};
+    bool called = false;
+    ReleaseWatch(const Pair& table, const void* observed) : slot(observed) {
+        const auto vm = table.vm;
+        Top restore(vm);
+        table.push();
+        sq_pushstring(vm,"watch",-1);
+        sq_newuserdata(vm,1);
+        sq_setreleasehook(vm,-1,[](SQUserPointer,SQInteger) -> SQInteger {
+            if (active) {
+                active->seen = load<HSQOBJECT>(active->slot);
+                active->called = true;
+            }
+            return 0;
+        });
+        require(SQ_SUCCEEDED(sq_newslot(vm,-3,SQFalse)),"attach release watch");
+        active = this;
+    }
+    ~ReleaseWatch() { active = nullptr; }
+};
 void constructors(HSQUIRRELVM vm) {
     Top restore(vm);
     evaluate(vm,"ctor_calls <- 0;\nclass Bound { constructor() { ++ctor_calls; } }\n");
@@ -84,6 +108,7 @@ void resource_roots(HSQUIRRELVM vm) {
     std::array<unsigned char,180> storage; storage.fill(0xa7);
     auto* resource=storage.data()+1; // Deliberately unaligned legacy storage.
     store(resource+152,vm); store(resource+156,empty());
+    ReleaseWatch release(table,resource+156);
     require(kinoko_bind_act_resource_root(resource, vm, table.data()),"bind resource root");
     destroy(table); // The resource is now the table's only strong owner.
     require(kinoko_bind_act_resource_root(resource, vm, reinterpret_cast<int32_t*>(resource+156)),"self-rebinding retains last root");
@@ -93,6 +118,8 @@ void resource_roots(HSQUIRRELVM vm) {
     Pair replacement(other.get());
     sq_newtable(other.get()); replacement.capture();
     require(kinoko_bind_act_resource_root(resource, other.get(), replacement.data()), "replace root across VMs");
+    require(release.called && release.seen._type==OT_TABLE && data_bits(release.seen)==data_bits(replacement.get()),
+            "old VM release hook sees the replacement root");
     weak.push(); sq_getweakrefval(vm,-1);
     require(sq_gettype(vm,-1)==OT_NULL,"old VM releases its last root");
     sq_pop(vm,2);
@@ -215,6 +242,39 @@ void callback_ownership(HSQUIRRELVM vm) {
         set_slot(name,empty());
         require(storage.front()==0xa7 && storage.back()==0xa7,"callback ownership neighbor canaries");
     }
+    // A delegated lookup can install a callback in the very slot being populated.
+    set_slot("Update",function);
+    struct Lookup {
+        Callback slot;
+        kinoko::act::LayerObjectRecord* source;
+        int calls = 0;
+    } lookup{{vm,{OT_NULL},{OT_NULL}},&object};
+    Pair delegated(vm);
+    sq_newtable(vm); delegated.capture();
+    ReleaseWatch release(delegated,lookup.slot.closure.data());
+    delegated.push();
+    sq_newtable(vm);
+    sq_pushstring(vm,"_get",-1);
+    sq_pushuserpointer(vm,&lookup);
+    sq_newclosure(vm,[](HSQUIRRELVM machine) -> SQInteger {
+        SQUserPointer state = nullptr;
+        if (SQ_FAILED(sq_getuserpointer(machine,-1,&state))) return sq_throwerror(machine,"missing lookup");
+        auto& nested = *static_cast<Lookup*>(state);
+        ++nested.calls;
+        kinoko_copy_act_callback(machine,&nested.slot,0,nested.source,"Update");
+        sq_pushobject(machine,load<HSQOBJECT>(nested.slot.closure.data()));
+        return 1;
+    },1);
+    require(SQ_SUCCEEDED(sq_newslot(vm,-3,SQFalse)) && SQ_SUCCEEDED(sq_setdelegate(vm,-2)),
+            "install delegated lookup");
+    sq_pop(vm,1);
+    auto delegated_object = wrapper(vm,delegated);
+    kinoko_copy_act_callback(vm,&lookup.slot,0,delegated_object.data(),"Delegated");
+    require(lookup.calls==1 && data_bits(load<HSQOBJECT>(lookup.slot.environment.data()))==data_bits(delegated.get()) &&
+            data_bits(load<HSQOBJECT>(lookup.slot.closure.data()))==data_bits(function),"outer callback replaces nested capture");
+    destroy(delegated);
+    kinoko_release_act_callback(&lookup.slot);
+    require(release.called && release.seen._type==OT_NULL,"environment release sees a cleared callback");
     require(sq_release(vm,&function)==SQTrue && sq_release(vm,&environment)==SQTrue,"callback fixture owns final external handles");
     top(vm,restore.saved(),"callback ownership balances VM stack");
 }
@@ -348,7 +408,7 @@ int main(int argc,char** argv) {
             kinoko_primary_vm=reinterpret_cast<SQVM*>(vm); receiver=address(vm); kinoko_sq_set_context_exchange(exchange_vm);
             constructors(vm); resource_roots(vm); callbacks(vm); callback_ownership(vm); embedded(vm); values(vm); callback_call(vm); text_scripts(vm);
             sq_newthread(vm,64); HSQUIRRELVM child=nullptr; sq_getthread(vm,-1,&child);
-            embedded(child); callbacks(child);
+            embedded(child); callbacks(child); callback_ownership(child);
             require(kinoko_primary_vm==reinterpret_cast<SQVM*>(vm),"child execution restores host VM");
             sq_pop(vm,1); top(vm,0,"all root test operations balanced");
             std::printf("game objects pass %d: construction, bytecode, callback, strings, ownership OK\n",pass+1);
