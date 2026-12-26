@@ -611,7 +611,7 @@ add_executable(kinoko_vorbis_decoder_contract tests/vorbis_decoder_contract.cpp)
 target_link_libraries(kinoko_vorbis_decoder_contract PRIVATE kinoko_vorbis_decoder kinoko_vorbisenc)
 add_asset_free_test(vorbis_decoder_contract kinoko_vorbis_decoder_contract --snapshot "${CMAKE_BINARY_DIR}/vorbis-snapshot.bin")
 
-add_executable(kinoko_audio_runtime_contract tests/audio_runtime_contract.cpp)
+add_executable(kinoko_audio_runtime_contract tests/audio_runtime_contract.cpp tests/allocation_failure.cpp)
 target_include_directories(kinoko_audio_runtime_contract PRIVATE include)
 target_compile_definitions(kinoko_audio_runtime_contract PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(kinoko_audio_runtime_contract PRIVATE kinoko_vorbis_decoder kinoko_actor_collision ole32 dxguid winmm user32)

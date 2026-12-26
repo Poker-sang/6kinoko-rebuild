@@ -3,6 +3,7 @@
 #include "kinoko/legacy_memory.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <intrin.h>
 #include <cstring>
 
@@ -43,7 +44,7 @@ extern "C" void kinoko_trace_squirrel_table_entries(const char* label, int32_t t
     char message[640];
     __try {
         const auto& table = *pointer<TableHeader>(table_address);
-        wsprintfA(message, "%s:table=0x%08lX nodes=0x%08lX capacity=%ld used=%ld",
+        std::snprintf(message, sizeof(message), "%s:table=0x%08lX nodes=0x%08lX capacity=%ld used=%ld",
             label, static_cast<unsigned long>(static_cast<uint32_t>(table_address)),
             static_cast<unsigned long>(static_cast<uint32_t>(table.nodes)),
             static_cast<long>(table.capacity), static_cast<long>(table.used));
@@ -57,7 +58,7 @@ extern "C" void kinoko_trace_squirrel_table_entries(const char* label, int32_t t
                 const char* key_text = "";
                 if (node.key_type == 0x08000010 && node.key_data)
                     key_text = reinterpret_cast<const char*>(pointer<std::byte>(node.key_data) + 28);
-                wsprintfA(message,
+                std::snprintf(message, sizeof(message),
                     "%s:bucket=%ld entry=0x%08lX key=(0x%08lX,0x%08lX) text=%s value=(0x%08lX,0x%08lX) next=0x%08lX",
                     label, static_cast<long>(bucket), static_cast<unsigned long>(static_cast<uint32_t>(entry)),
                     static_cast<unsigned long>(static_cast<uint32_t>(node.key_type)),
@@ -101,7 +102,7 @@ extern "C" void kinoko_trace_ref_watch(const char* label, int32_t shared_state,
                 }
             }
         }
-        wsprintfA(message,
+        std::snprintf(message, sizeof(message),
             "sq-watch:%ld %s type=0x%08lX data=0x%08lX internal=%ld vtable=0x%08lX node=0x%08lX refs=%ld caller=0x%08lX",
             static_cast<long>(sequence), label ? label : "event",
             static_cast<unsigned long>(static_cast<uint32_t>(type)),

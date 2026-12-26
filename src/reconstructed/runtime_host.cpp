@@ -8,6 +8,7 @@
 #include "kinoko/input_manager.h"
 #include <array>
 #include <cstddef>
+#include <cstdio>
 #include "kinoko/legacy_string.hpp"
 #include "kinoko/squirrel_host_object.hpp"
 #include "kinoko/squirrel_variable_record.hpp"
@@ -217,11 +218,11 @@ void kinoko_trace_squirrel_name(const char *label, int32_t name_ptr) {
     if (!kinoko_diagnostics_accepts(label)) return;
 
     if (name_ptr == 0) {
-        wsprintfA(message, "%s:ptr=0x00000000", label);
+        std::snprintf(message, sizeof(message), "%s:ptr=0x00000000", label);
     } else {
-        wsprintfA(message, "%s:ptr=0x%08lX text=%s", label,
-                  (unsigned long)(uint32_t)name_ptr,
-                  (const char *)(intptr_t)name_ptr);
+        std::snprintf(message, sizeof(message), "%s:ptr=0x%08lX text=%s", label,
+                      static_cast<unsigned long>(name_ptr),
+                      kinoko::legacy::pointer<const char>(name_ptr));
     }
     kinoko_trace(message);
 }
@@ -407,10 +408,9 @@ static __declspec(noinline) void kinoko_watch_map_binding(void) {
     current = (*kinoko_native_binding_type(3));
     if (kinoko_map_binding_watch_initialized == 0 ||
         current != kinoko_map_binding_watch_value) {
-        wsprintfA(message,
-                  "watch:g594=0x%08lX caller=0x%08lX",
-                  (unsigned long)current,
-                  (unsigned long)(uintptr_t)_ReturnAddress());
+        std::snprintf(message, sizeof(message), "watch:g594=0x%08lX caller=0x%08lX",
+                      static_cast<unsigned long>(current),
+                      static_cast<unsigned long>(reinterpret_cast<uintptr_t>(_ReturnAddress())));
         kinoko_trace(message);
         kinoko_map_binding_watch_value = current;
         kinoko_map_binding_watch_initialized = 1;
@@ -428,10 +428,9 @@ static __declspec(noinline) void kinoko_watch_primary_vm(void) {
     current = (int32_t)(intptr_t)kinoko_primary_vm;
     if (kinoko_primary_vm_watch_initialized == 0 ||
         current != kinoko_primary_vm_watch_value) {
-        wsprintfA(message,
-                  "watch:g644=0x%08lX caller=0x%08lX",
-                  (unsigned long)current,
-                  (unsigned long)(uintptr_t)_ReturnAddress());
+        std::snprintf(message, sizeof(message), "watch:g644=0x%08lX caller=0x%08lX",
+                      static_cast<unsigned long>(current),
+                      static_cast<unsigned long>(reinterpret_cast<uintptr_t>(_ReturnAddress())));
         kinoko_trace(message);
         kinoko_primary_vm_watch_value = current;
         kinoko_primary_vm_watch_initialized = 1;
@@ -445,7 +444,7 @@ __declspec(noinline) void kinoko_trace_i32(const char *label,
     if (!kinoko_diagnostics_accepts(label)) return;
     kinoko_watch_map_binding();
     kinoko_watch_primary_vm();
-    wsprintfA(message, "%s:0x%08lX", label, (unsigned long)value);
+    std::snprintf(message, sizeof(message), "%s:0x%08lX", label, static_cast<unsigned long>(value));
     kinoko_trace(message);
 }
 

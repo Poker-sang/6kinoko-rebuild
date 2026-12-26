@@ -9,11 +9,14 @@
 #include <dsound.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <utility>
 
 // The original codec uses memory callbacks, not host FILE* or new search paths.
@@ -205,7 +208,6 @@ static DWORD kinoko_bgm_decode_chunk(BgmTrack *track,
                                      unsigned char *output, DWORD bytes);
 static int kinoko_bgm_fill_chunk(BgmTrack *track, DWORD bytes);
 static void kinoko_bgm_release_track_locked(void);
-static void kinoko_bgm_release_track(void);
 static void kinoko_bgm_release_all_tracks_locked(void);
 static void kinoko_bgm_release_all_tracks(void);
 static void kinoko_se_entries_release(void);
@@ -225,7 +227,6 @@ void kinoko_bgm_update_fade(void);
 static void kinoko_bgm_begin_fade_locked(BgmTrack *track,
                                          DWORD duration, float target,
                                          DWORD start_delay, bool retire_after_fade = false);
-static void kinoko_bgm_begin_fade(DWORD duration, float target);
 static void kinoko_bgm_begin_fade_for_handle(uint32_t handle,
                                              DWORD duration,
                                              DWORD start_delay,
@@ -241,9 +242,7 @@ static void kinoko_bgm_process_pending_locked(void);
 static void kinoko_bgm_start_track(BgmTrack *track);
 static void kinoko_bgm_service_track(BgmTrack *track);
 static void kinoko_bgm_service_all_locked(void);
-static void kinoko_bgm_archive_current_track(void);
-static void kinoko_bgm_stop(int reset_position);
-static ManagerRecord* kinoko_audio_manager_this() noexcept;
+static bool kinoko_bgm_archive_current_track();
 static bool kinoko_audio_manager_list_init(QueueRecord& queue);
 static void kinoko_audio_list_push(HandleQueue* list, std::uint32_t value);
 static bool kinoko_audio_list_pop(HandleQueue* list, std::uint32_t* value);
@@ -253,22 +252,6 @@ static BufferRecord* kinoko_audio_handle_lookup(HandleTable* manager,
                                                std::uint32_t handle);
 static bool kinoko_audio_handle_create(HandleTable* manager, std::uint32_t* output);
 static void kinoko_audio_manager_construct();
-static std::uint32_t* allocate_playback_handle(ManagerRecord* manager,
-                                              std::uint32_t* output);
-static int32_t prepare_playback_request(ManagerRecord* this_ptr,
-                                          int32_t handle,
-                                          const char* source,
-                                          int32_t buffer_flag,
-                                          int32_t queue_mode,
-                                          float32_t volume);
-static int32_t schedule_playback_start(ManagerRecord* this_ptr,
-                                          int32_t handle,
-                                          int32_t delay);
-static int32_t fade_out_playback(ManagerRecord* this_ptr,
-                                          int32_t handle,
-                                          int32_t duration,
-                                          int32_t start_delay,
-                                          float32_t target);
 static void kinoko_loadse_blob(const char *source);
 
 // The ABI records are table-owned allocations. Request/fade queues carry only
@@ -299,7 +282,7 @@ static void kinoko_trace_audio_text(const char *label, const char *value)
 
     if (label == NULL || value == NULL)
         return;
-    wsprintfA(message, "%s:%s", label, value);
+    std::snprintf(message, sizeof(message), "%s:%s", label, value);
     kinoko_trace(message);
 }
 
@@ -539,8 +522,6 @@ static void kinoko_bgm_release_state(BgmTrack *track)
 
 static BgmTrack *kinoko_bgm_find_track(uint32_t handle)
 {
-    int index;
-
     if (handle == 0)
         return NULL;
     if (g_kinoko_bgm_track.buffer.get() != NULL &&
@@ -726,17 +707,8 @@ static void kinoko_bgm_release_track_locked(void)
     kinoko_bgm_release_state(&g_kinoko_bgm_track);
 }
 
-static void kinoko_bgm_release_track(void)
-{
-    CriticalLock lock(&audio_workers.lock);
-    kinoko_bgm_release_track_locked();
-
-}
-
 static void kinoko_bgm_release_all_tracks_locked(void)
 {
-    int index;
-
     kinoko_bgm_release_state(&g_kinoko_bgm_track);
     for (auto& track : fading_tracks) kinoko_bgm_release_state(&track);
     fading_tracks.clear();
@@ -947,8 +919,6 @@ static void kinoko_se_pool_set_volume(float gain)
 
 static void kinoko_bgm_apply_track_volume(float gain)
 {
-    int index;
-
     if (gain < 0.0f)
         gain = 0.0f;
     if (gain > 1.0f)
@@ -1019,14 +989,6 @@ static void kinoko_bgm_begin_fade_locked(BgmTrack *track,
     track->fade_waiting = true;
 }
 
-static void kinoko_bgm_begin_fade(DWORD duration, float target)
-{
-    CriticalLock lock(&audio_workers.lock);
-    kinoko_bgm_update_fade_locked();
-    kinoko_bgm_begin_fade_locked(&g_kinoko_bgm_track, duration, target, 0);
-
-}
-
 static void kinoko_bgm_begin_fade_for_handle(uint32_t handle,
                                              DWORD duration,
                                              DWORD start_delay,
@@ -1075,15 +1037,10 @@ static void kinoko_bgm_stop_for_handle(uint32_t handle)
 
 static void kinoko_bgm_release_for_handle(uint32_t handle)
 {
-    BgmTrack *track;
-
     CriticalLock lock(&audio_workers.lock);
-    track = kinoko_bgm_find_track(handle);
-    if (track != NULL) track->retirement_requested = true;
+    if (auto* track = kinoko_bgm_find_track(handle)) track->retirement_requested = true;
     retire_playback_request(handle);
-    if (handle == active_bgm_handle())
-        active_bgm_handle() = 0;
-
+    if (handle == static_cast<uint32_t>(active_bgm_handle())) active_bgm_handle() = 0;
 }
 
 static int kinoko_bgm_prepare_track_default_math(uint32_t handle, const char *path,
@@ -1198,11 +1155,24 @@ static int kinoko_bgm_prepare_track(uint32_t handle, const char *path,
 static void retire_playback_request(uint32_t handle) {
     auto& manager = g_kinoko_audio_manager_state;
     if (!kinoko_audio_handle_lookup(&manager.handles, handle)) return;
-    if (manager.active.head) manager.active.head->remove(handle);
-    if (manager.retired.head && std::find(manager.retired.head->begin(),
-            manager.retired.head->end(), handle) == manager.retired.head->end())
-        manager.retired.head->push_back(handle);
-    audio_workers.notify_loader();
+    auto& retired = *manager.retired.head;
+    for (auto* queue : {manager.active.head, manager.pending.head}) {
+        const auto request = std::find(queue->begin(), queue->end(), handle);
+        if (request == queue->end()) continue;
+        // Moving the existing node cannot fail under memory pressure.
+        retired.splice(retired.end(), *queue, request);
+        audio_workers.notify_loader();
+        return;
+    }
+}
+
+static void release_playback_handle(HandleTable& handles, uint32_t handle) {
+    if (kinoko_audio_handle_lookup(&handles, handle)) {
+        handles.storage->buffers[handle & 0xffffu].reset();
+        handles.live_handles->remove(handle);
+        --handles.live_count;
+    }
+    if (static_cast<uint32_t>(active_bgm_handle()) == handle) active_bgm_handle() = 0;
 }
 
 static void release_retired_requests_locked() {
@@ -1210,50 +1180,41 @@ static void release_retired_requests_locked() {
     uint32_t handle;
     while (kinoko_audio_list_pop(manager.retired.head, &handle)) {
         if (auto* track = kinoko_bgm_find_track(handle)) kinoko_bgm_release_state(track);
-        if (kinoko_audio_handle_lookup(&manager.handles, handle)) {
-            manager.handles.storage->buffers[handle & 0xffffu].reset();
-            manager.handles.live_handles->remove(handle);
-            --manager.handles.live_count;
-        }
+        release_playback_handle(manager.handles, handle);
         fading_tracks.remove_if([](const BgmTrack& track) { return !track.buffer; });
-        if (static_cast<uint32_t>(active_bgm_handle()) == handle) active_bgm_handle() = 0;
     }
 }
 
-static void kinoko_bgm_process_pending_locked(void)
-{
-    auto* list = g_kinoko_audio_manager_state.pending.head;
-    std::uint32_t handle;
+// The same node follows a request from submission through retirement. Once
+// preparation has acquired a track it must be possible to publish it without
+// another allocation, including when the loader is running out of memory.
+static bool load_pending_request_locked(ManagerRecord& manager, HandleQueue::iterator request,
+                                        BufferRecord& buffer, int looping) {
+    kinoko_bgm_update_fade_locked();
+    const bool ready = kinoko_bgm_archive_current_track() &&
+        kinoko_bgm_prepare_track(*request, kinoko_audio_buffer_path(&buffer), looping, buffer.volume);
+    if (ready) {
+        buffer.ready = 1;
+        g_kinoko_bgm_track.start_time = buffer.start_time;
+        g_kinoko_bgm_track.start_pending = buffer.playback_state == 0;
+    }
+    auto& destination = ready ? *manager.active.head : *manager.retired.head;
+    destination.splice(destination.end(), *manager.pending.head, request);
+    if (!ready) audio_workers.notify_loader();
+    return ready;
+}
 
-    while (kinoko_audio_list_pop(list, &handle)) {
-        BufferRecord* buffer = kinoko_audio_handle_lookup(
-            &kinoko_audio_manager_this()->handles, (uint32_t)handle);
-        const char *path;
-        float volume;
-        int looping;
-        BgmTrack *track;
-
-        if (buffer == 0)
-            continue;
-        path = kinoko_audio_buffer_path(buffer);
-        kinoko_trace_audio_text("bgm:queued-path", path);
-        volume = buffer->volume;
-        looping = buffer->looping;
-        if (path == NULL)
-            continue;
-
-        kinoko_bgm_update_fade_locked();
-        kinoko_bgm_archive_current_track();
-        if (!kinoko_bgm_prepare_track((uint32_t)handle, path, looping, volume)) {
-            retire_playback_request(handle);
+static void kinoko_bgm_process_pending_locked() {
+    auto& manager = g_kinoko_audio_manager_state;
+    auto* pending = manager.pending.head;
+    while (pending && !pending->empty()) {
+        auto* buffer = kinoko_audio_handle_lookup(&manager.handles, pending->front());
+        if (!buffer) {
+            pending->pop_front();
             continue;
         }
-        buffer->ready = 1;
-        track = &g_kinoko_bgm_track;
-        track->start_time = buffer->start_time;
-        track->start_pending = buffer->playback_state == 0;
-        kinoko_audio_list_push(
-            g_kinoko_audio_manager_state.active.head, handle);
+        kinoko_trace_audio_text("bgm:queued-path", kinoko_audio_buffer_path(buffer));
+        load_pending_request_locked(manager, pending->begin(), *buffer, buffer->looping);
     }
 }
 
@@ -1373,31 +1334,18 @@ static void kinoko_bgm_service_all_locked(void)
 #endif
 }
 
-static void kinoko_bgm_archive_current_track(void) {
-    if (!g_kinoko_bgm_track.buffer) return;
+static bool kinoko_bgm_archive_current_track() {
+    if (!g_kinoko_bgm_track.buffer) return true;
     // The BGM manager uses handle lists. The 32 fixed slots belong to the SE
     // pool, not to BGM: never evict an unrelated fading stream at slot 32.
-    fading_tracks.emplace_back(std::move(g_kinoko_bgm_track));
+    try {
+        fading_tracks.emplace_back(std::move(g_kinoko_bgm_track));
+    } catch (const std::bad_alloc&) {
+        return false;
+    }
     g_kinoko_bgm_track = BgmTrack{};
+    return true;
 }
-
-static void kinoko_bgm_stop(int reset_position)
-{
-
-
-    if (g_kinoko_bgm_track.buffer.get() == NULL)
-        return;
-
-            (g_kinoko_bgm_track.buffer.get())->Stop();
-    if (reset_position)
-        (g_kinoko_bgm_track.buffer.get())->SetCurrentPosition(0);
-    g_kinoko_bgm_track.playing = 0;
-}
-
-static ManagerRecord* kinoko_audio_manager_this() noexcept {
-    return &g_kinoko_audio_manager_state;
-}
-
 
 static bool kinoko_audio_manager_list_init(QueueRecord& queue) {
     try { queue.head=new HandleQueue;return true; } catch(const std::bad_alloc&) { return false; }
@@ -1481,89 +1429,49 @@ static void kinoko_audio_manager_construct() {
 }
 
 
-static std::uint32_t* allocate_playback_handle(ManagerRecord* manager,
-                                              std::uint32_t* output) {
-    CriticalLock lock(&audio_workers.lock);
-    if (!output) return nullptr;
-    *output = 0;
-    if (!g_kinoko_audio_manager_initialized) kinoko_audio_manager_construct();
-    if (g_kinoko_audio_manager_initialized)
-        kinoko_audio_handle_create(&manager->handles, output);
-    return output;
-}
-
-
-static int32_t prepare_playback_request(ManagerRecord* this_ptr,
-                                          int32_t handle,
-                                          const char* source,
-                                          int32_t buffer_flag,
-                                          int32_t queue_mode,
-                                          float32_t volume)
-{
-    CriticalLock lock(&audio_workers.lock);
-    BufferRecord* buffer;
-    const char *path = source;
-    uint32_t path_length;
-    float32_t gain;
-    int prepared = 0;
-
+// The caller holds the audio lock through submission and start scheduling.
+static bool prepare_playback_request(ManagerRecord& manager, uint32_t handle, const char* path,
+                                     int32_t looping, bool queued, float volume) {
     kinoko_trace_audio_text("470220:request-path", path);
-    kinoko_trace_i32("470220:request-queue", queue_mode);
-    if (this_ptr == 0 || source == 0) {
-        return 1;
-    }
-    buffer = kinoko_audio_handle_lookup(&this_ptr->handles,
-                                        (uint32_t)handle);
-    kinoko_trace_i32("470220:handle", handle);
+    kinoko_trace_i32("470220:request-queue", queued);
+    auto* buffer = kinoko_audio_handle_lookup(&manager.handles, handle);
+    kinoko_trace_i32("470220:handle", static_cast<int32_t>(handle));
     kinoko_trace_i32("470220:buffer", address(buffer));
-    if (buffer == 0) {
-        return 1;
+    if (!buffer) return false;
+    const auto path_length = kinoko_safe_c_string_length(path);
+    kinoko_trace_i32("470220:path-length", static_cast<int32_t>(path_length));
+    try {
+        buffer->path.value->assign(path, path_length);
+        manager.pending.head->push_back(handle);
+    } catch (const std::exception&) {
+        // The unpublished handle has no track or queue node to drain.
+        release_playback_handle(manager.handles, handle);
+        return false;
     }
-    path_length = kinoko_safe_c_string_length(path);
-    kinoko_trace_i32("470220:path-length", (int32_t)path_length);
-    buffer->path.value->assign(path, path_length);
     kinoko_trace("470220:path-assigned");
     buffer->ready = 0;
-    gain = this_ptr->stream_gain *
-           this_ptr->master_gain;
+    const float gain = manager.stream_gain * manager.master_gain;
     buffer->gain = gain;
     buffer->volume = volume;
     buffer->fade_to = gain;
     buffer->fade_from = gain;
-    buffer->looping =
-        (unsigned char)buffer_flag;
+    buffer->looping = static_cast<uint8_t>(looping);
     buffer->fade_pending = 0;
     buffer->playback_state = 3;
     buffer->fade_started = 0;
     buffer->fade_duration = 0;
     buffer->successor = 0;
 
-    if (queue_mode != 0) {
-        kinoko_audio_list_push(
-            g_kinoko_audio_manager_state.pending.head, handle);
-        if (audio_workers.queue_event.get() != NULL)
-            SetEvent(audio_workers.queue_event.get());
-        return 1;
+    if (queued) {
+        audio_workers.notify_loader();
+        return true;
     }
 
-    /* a5 == 0 is the original synchronous path: prepare the new buffer
-       before it is inserted into the active list. */
-    kinoko_bgm_update_fade_locked();
-    kinoko_bgm_archive_current_track();
-    prepared = kinoko_bgm_prepare_track(
-        (uint32_t)handle, kinoko_audio_buffer_path(buffer),
-        buffer_flag, volume);
-    if (prepared) {
-        buffer->ready = 1;
-        kinoko_audio_list_push(
-            g_kinoko_audio_manager_state.active.head, handle);
-        kinoko_trace("470220:prepared-sync");
-    } else {
-        retire_playback_request(handle);
-        kinoko_trace("470220:prepare-failed");
-    }
-
-    return 1;
+    // Synchronous requests prepare immediately, ahead of queued requests.
+    const bool ready = load_pending_request_locked(manager, std::prev(manager.pending.head->end()),
+                                                   *buffer, looping);
+    kinoko_trace(ready ? "470220:prepared-sync" : "470220:prepare-failed");
+    return ready;
 }
 
 // Caller holds the audio lock; the complete schedule uses one clock sample.
@@ -1607,27 +1515,6 @@ static int32_t schedule_playback_start_at(ManagerRecord* this_ptr,
 
     return 1;
 }
-
-static int32_t schedule_playback_start(ManagerRecord* manager, int32_t handle, int32_t delay) {
-    CriticalLock lock(&audio_workers.lock);
-    return schedule_playback_start_at(manager, handle, delay, timeGetTime());
-}
-
-static int32_t fade_out_playback(ManagerRecord* this_ptr,
-                                          int32_t handle,
-                                          int32_t duration,
-                                          int32_t start_delay,
-                                          float32_t target)
-{
-    (void)this_ptr;
-    (void)target;
-    kinoko_bgm_begin_fade_for_handle((uint32_t)handle,
-                                     duration > 0 ? (DWORD)duration : 0,
-                                     static_cast<DWORD>(start_delay),
-                                     0.0f, true);
-    return 1;
-}
-
 
 HANDLE kinoko_audio_start_workers(void) {
     if (audio_workers.initialized)
@@ -1833,43 +1720,33 @@ int32_t kinoko_audio_shutdown_device(void) {
 int32_t kinoko_audio_initialize_playback(void) {
     kinoko_trace("4701e0:audio-begin");
     kinoko_audio_initialize_sound_pool();
-    kinoko_audio_set_sound_volume(0.80000001L);
+    kinoko_audio_set_sound_volume(0.8f);
     kinoko_audio_start_workers();
-    int32_t result = kinoko_audio_set_bgm_volume(0.80000001L);
+    int32_t result = kinoko_audio_set_bgm_volume(0.8f);
     kinoko_trace("4701e0:audio-ready");
     return result;
 }
 
-int32_t kinoko_audio_play_bgm(const char* path, int32_t a2, int32_t a3, int32_t a4) {
+int32_t kinoko_audio_play_bgm(const char* path, int32_t delay_ms, int32_t unused, int32_t looping) {
+    return kinoko_audio_play_bgm_margin(path, delay_ms, 0, unused, looping);
+}
+
+int32_t kinoko_audio_play_bgm_margin(const char* path, int32_t delay_ms, int32_t fade_delay_ms,
+                                    int32_t, int32_t looping) {
+    if (!path) return 0;
     // Publishing the prepared track and scheduling its start are one command:
     // the update worker must not start it before its requested delay is set.
     CriticalLock lock(&audio_workers.lock);
-    auto* manager = kinoko_audio_manager_this();
-    std::uint32_t new_handle = 0;
-
-    (void)a3;
     if (active_bgm_handle() != 0)
-        fade_out_playback(manager, active_bgm_handle(), 1000, 0, 1.0f);
-    allocate_playback_handle(manager, &new_handle);
-    active_bgm_handle() = new_handle;
-    /* 470257 forwards arg_C, the fourth argument, as the loop flag. */
-    prepare_playback_request(manager, active_bgm_handle(), path, a4, 0, 1.0f);
-    schedule_playback_start(manager, active_bgm_handle(), a2);
-    return 0;
-}
-
-int32_t kinoko_audio_play_bgm_margin(const char* path, int32_t a2, int32_t a3, int32_t a4,
-                        int32_t a5) {
-    CriticalLock lock(&audio_workers.lock);
-    auto* manager = kinoko_audio_manager_this();
-    std::uint32_t new_handle = 0;
-
-    if (active_bgm_handle() != 0)
-        fade_out_playback(manager, active_bgm_handle(), 1000, a3, 1.0f);
-    allocate_playback_handle(manager, &new_handle);
-    active_bgm_handle() = new_handle;
-    prepare_playback_request(manager, active_bgm_handle(), path, a5, 0, 1.0f);
-    schedule_playback_start(manager, active_bgm_handle(), a2);
+        kinoko_bgm_begin_fade_for_handle(static_cast<uint32_t>(active_bgm_handle()), 1000,
+                                         static_cast<DWORD>(fade_delay_ms), 0.0f, true);
+    auto& manager = g_kinoko_audio_manager_state;
+    kinoko_audio_manager_construct();
+    uint32_t handle = 0;
+    if (g_kinoko_audio_manager_initialized) kinoko_audio_handle_create(&manager.handles, &handle);
+    active_bgm_handle() = static_cast<int32_t>(handle);
+    if (handle && prepare_playback_request(manager, handle, path, looping, false, 1.0f))
+        schedule_playback_start_at(&manager, active_bgm_handle(), delay_ms, timeGetTime());
     return 0;
 }
 
