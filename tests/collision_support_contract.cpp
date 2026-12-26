@@ -214,6 +214,20 @@ int main() {
     CHECK(events.last_id == 7 && bytes == after_eighth);
     CHECK(kinoko_collision_event_at_actor(manager, subject, UINT32_MAX) == 0);
     CHECK(events.last_id == -1 && bytes == after_eighth);
+    // Both coordinates are exactly representable as float. The query extends
+    // past both integer limits, but the point is on the chip's included corner.
+    definition.width = 128;
+    std::memcpy(chip.bytes, &definition, sizeof(definition));
+    fixture.maps[7].max_chip_width = definition.width;
+    auto& edge = fixture.placements[7];
+    edge.left = INT32_MAX - 127;
+    edge.top = INT32_MIN;
+    view.set(&ActorRecord::x, static_cast<float>(edge.left));
+    view.set(&ActorRecord::y, static_cast<float>(edge.top));
+    CHECK(kinoko_collision_event_at_actor(manager, subject, 7) == 0);
+    CHECK(events.last_id == 7 && events.last_bounds.right == 2147483648.0f);
+    edge.left -= definition.width;
+    CHECK(kinoko_collision_event_at_actor(manager, subject, 7) == 0 && events.last_id == -1);
     // Stock vector layers can be registered with no placements and sentinel extents.
     fixture.maps[7].placements = {};
     fixture.maps[7].max_chip_width = fixture.maps[7].max_chip_height = INT32_MIN;

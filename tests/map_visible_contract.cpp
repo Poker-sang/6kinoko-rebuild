@@ -2,10 +2,10 @@
 #include <cstdio>
 #include <vector>
 using namespace kinoko::map;
-static kinoko_mcd_chip chip{};
-static kinoko_mcd_data data{};
-extern "C" kinoko_mcd_data *kinoko_map_query_chip_data(KinokoActLayout *) { return &data; }
-extern "C" kinoko_mcd_chip *kinoko_mcd_find_chip(kinoko_mcd_data *,uint32_t) { return &chip; }
+static kinoko_mcd_chip test_chip{};
+static kinoko_mcd_data test_data{};
+extern "C" kinoko_mcd_data *kinoko_map_query_chip_data(KinokoActLayout *) { return &test_data; }
+extern "C" kinoko_mcd_chip *kinoko_mcd_find_chip(kinoko_mcd_data *,uint32_t) { return &test_chip; }
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"map query line %d\n",__LINE__); return 1; } } while(0)
 int main() {
     LayerRecord layer{}; layer.position_x=0.75f;
