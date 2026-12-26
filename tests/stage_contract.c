@@ -1,5 +1,6 @@
 #include "kinoko/act_layer_lifecycle.h"
 #include "kinoko/act_runtime.h"
+#include "kinoko/legacy_memory_ops.h"
 #include "kinoko/legacy_method_entries.h"
 #include "kinoko/savedata.h"
 #include "kinoko/graphics_device.h"
@@ -16,6 +17,8 @@
 #include "kinoko/squirrel_vm_bootstrap.h"
 #include "kinoko/boost_hash.h"
 #include "kinoko/csv_bridge.h"
+
+extern int kinoko_test_act_ownership_chain(void);
 
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #condition); return 1; \
@@ -1125,8 +1128,7 @@ static int test_hidden_layer(int32_t vm, int32_t *root) {
 }
 
 static int test_enemy_reentry(int32_t manager, int32_t vm, int32_t *root) {
-    int32_t reader = 0, scripts[3], init[3], actors[3];
-    float saved_camera[4];
+    int32_t reader = 0, scripts[3], init[3];
     int32_t create_target = PTR(kinoko_script_create_actor);
     int32_t layout[100] = {0}, layer[80] = {0}, resource[20] = {0};
     int32_t records[1][8] = {{1, -8000, 200}};
@@ -2113,7 +2115,6 @@ static int test_map_transition(int32_t vm, int32_t *root) {
             CHECK(kinoko_camera_update((KinokoCamera *)g_kinoko_camera_state, NULL)>=0);
             kinoko_actor_manager_update((KinokoActorManager *)(intptr_t)(PTR(g_kinoko_actor_manager_state)), (KinokoCamera *)(intptr_t)(PTR(g_kinoko_camera_state)));
             CHECK(kinoko_map_manager_update((KinokoMapManager *)(intptr_t)map_state)>=0);
-            int32_t manager=PTR(g_kinoko_actor_manager_state);
             int32_t *actors=*(int32_t **)(intptr_t)(manager+100);
             for(int n=0;n<*(int32_t *)(intptr_t)(manager+116);++n) {
                 int32_t actor=actors[n];
@@ -5045,7 +5046,7 @@ static int test_dynamic_layer(int32_t vm, int32_t* root) {
                 kinoko_compile_act_output=(unsigned char)compact;
                 stream.position=stream.size=0; stream.reading=0;
                 CHECK(kinoko_call_thiscall1_result(timeline,(void*)(intptr_t)vtable[0],PTR(&stream))==1);
-                CHECK(stream.size==(compact?29:68));
+                CHECK(stream.size==(compact?29u:68u));
                 CHECK(stream.bytes[0]==!compact);
                 stream.position=0; stream.reading=1;
                 CHECK(kinoko_act_load_timeline((KinokoActTimeline*)(uintptr_t)(loaded), (KinokoArchiveReader*)(uintptr_t)(PTR(&stream)), 1)==1);
@@ -5075,7 +5076,7 @@ static int test_dynamic_layer(int32_t vm, int32_t* root) {
                     int32_t* value=(int32_t*)(intptr_t)actual;
                     CHECK(value[1]==17 && value[2]==51 && value[4]-value[3]==16);
                     CHECK(memcmp((void*)(intptr_t)value[3],timeline_pairs,16)==0);
-                    if(package) CHECK(reader[5]==32+stream.size);
+                    if(package) CHECK((uint32_t)reader[5]==32u+stream.size);
                     kinoko_destroy_cact_key((void*)(uintptr_t)(actual)); CHECK(CloseHandle(file));
                 }
             }
@@ -5101,9 +5102,10 @@ static int test_dynamic_layer(int32_t vm, int32_t* root) {
                 FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE,NULL); CHECK(file!=INVALID_HANDLE_VALUE);
             CHECK(WriteFile(file,stream.bytes,stream.size,&written,NULL) && written==stream.size);
             CHECK(SetFilePointer(file,0,NULL,FILE_BEGIN)==0);
-            int32_t reader[7]={PTR(&kinoko_file_reader_methods),PTR(file)}, holder=PTR(reader);
+            int32_t reader[7]={PTR(&kinoko_file_reader_methods),PTR(file)};
+            KinokoArchiveReader *reader_holder=(KinokoArchiveReader*)reader;
             const int32_t loaded=(int32_t)(intptr_t)kinoko_act_make_layer(); CHECK(loaded);
-            CHECK(kinoko_call_thiscall2_result((void*)(intptr_t)loaded,(void*)kinoko_act_layer_methods_storage.read,PTR(&holder),1));
+            CHECK(kinoko_call_thiscall2_result((void*)(intptr_t)loaded,(void*)kinoko_act_layer_methods_storage.read,PTR(&reader_holder),1));
             CHECK(SetFilePointer(file,0,NULL,FILE_CURRENT)==stream.size);
             CHECK(strcmp(kinoko_string_data((const void*)(intptr_t)(loaded+112)),kinoko_string_data((const void*)(intptr_t)(source+112)))==0);
             CHECK(*(int32_t*)(intptr_t)(loaded+184)==1 && *(int32_t*)(intptr_t)(loaded+196)==1);
@@ -5257,13 +5259,13 @@ static int test_serializable_lifetime(void) {
         ".?AVCActRenderTarget@@",".?AVCActTimeLine@@"};
     for(unsigned i=0;i<sizeof(tables)/sizeof(tables[0]);++i) {
         int32_t object=tables[i],result=123; unsigned char descriptor[96]={0};
-        strcpy((char*)descriptor+8,names[i]);
+        CHECK(strcpy_s((char*)descriptor+8,sizeof(descriptor)-8,names[i])==0);
         const int32_t* table=(int32_t*)(intptr_t)tables[i];
         CHECK(kinoko_call_thiscall2_result(&object,(void*)(intptr_t)table[2],PTR(descriptor),PTR(&result))==1);
         CHECK(result==PTR(&object));
         descriptor[8]='!'; /* MSVC 4AB2E2 ignores the decorated-name prefix byte. */
         CHECK(kinoko_call_thiscall2_result(&object,(void*)(intptr_t)table[2],PTR(descriptor),PTR(&result))==1);
-        strcpy((char*)descriptor+8,".?AUISerializable@NamespaceProperty@@");
+        CHECK(strcpy_s((char*)descriptor+8,sizeof(descriptor)-8,".?AUISerializable@NamespaceProperty@@")==0);
         CHECK(!kinoko_call_thiscall2_result(&object,(void*)(intptr_t)table[2],PTR(descriptor),PTR(&result)) && result==0);
         CHECK(!kinoko_call_thiscall2_result(&object,(void*)(intptr_t)table[2],PTR(descriptor),0));
     }
@@ -5353,7 +5355,7 @@ static int test_act_serialization(void) {
         CHECK(*(uint32_t*)(stream.bytes+42)==count && stream.size==50+8*count);
         for(uint32_t i=0;i<count;++i) {
             CHECK(*(uint32_t*)(stream.bytes+46+i*8)==0x2618cf18u);
-            CHECK(*(int32_t*)(stream.bytes+50+i*8)==100+i+(compact==1));
+            CHECK(*(int32_t*)(stream.bytes+50+i*8)==100+(int32_t)i+(compact==1));
         }
         CHECK(*(uint32_t*)(stream.bytes+46+8*count)==0);
     }
@@ -6073,7 +6075,6 @@ int main(int argc, char **argv) {
         return test_map_lazy_binding(vm,root);
     }
     if (argc == 2 && strcmp(argv[1], "--act-ownership-chain") == 0) {
-        extern int kinoko_test_act_ownership_chain(void);
         return kinoko_test_act_ownership_chain();
     }
     if (argc == 2 && strcmp(argv[1], "--act-virtual-clone") == 0)

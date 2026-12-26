@@ -4,9 +4,9 @@
 static const char *act_file_probe_path;
 static int act_file_deletes, act_file_close_error;
 static int act_file_layout_binds;
-static int32_t __fastcall act_file_set_layer_probe(int32_t layout, void *unused, int32_t layer) {
+static int32_t __fastcall act_file_set_layer_probe(KinokoActLayout *layout, void *unused, KinokoActLayer *layer) {
     ++act_file_layout_binds;
-    return kinoko_method_layout_set_layer((KinokoActLayout*)(uintptr_t)(layout), unused, (KinokoActLayer*)(uintptr_t)(layer));
+    return kinoko_method_layout_set_layer(layout, unused, layer);
 }
 static void* __fastcall act_file_delete_probe(KinokoActDocument* self, void *unused, unsigned char flags) {
     HANDLE exclusive = CreateFileA(act_file_probe_path, GENERIC_READ | GENERIC_WRITE,
@@ -14,7 +14,7 @@ static void* __fastcall act_file_delete_probe(KinokoActDocument* self, void *unu
     ++act_file_deletes;
     if (exclusive == INVALID_HANDLE_VALUE) act_file_close_error = 1;
     else CloseHandle(exclusive);
-    return kinoko_method_destroy_act((KinokoActDocument*)(uintptr_t)(self), unused, flags);
+    return kinoko_method_destroy_act(self, unused, flags);
 }
 static int act_file_write(const char *path, const void *bytes, DWORD size) {
     DWORD written = 0;
@@ -71,7 +71,8 @@ static int test_act_document_file_lifetime(void) {
     kinoko_act_document_methods_storage.delete_object = act_file_delete_probe;
     act_file_deletes = act_file_close_error = 0;
     act_file_probe_path = valid_path;
-    int32_t (__fastcall *saved_set_layer)(int32_t, void *, int32_t) = kinoko_act_layout_methods_storage.associate;
+    int32_t (__fastcall *saved_set_layer)(KinokoActLayout *, void *, KinokoActLayer *) =
+        kinoko_act_layout_methods_storage.associate;
     kinoko_act_layout_methods_storage.associate = act_file_set_layer_probe;
     act_file_layout_binds = 0;
     KinokoActDocument *loaded = kinoko_act_document_create();

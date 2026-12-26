@@ -2,32 +2,31 @@
 /* Real CAct -> resource/layer -> key/layout virtuals, compiled only in R132. */
 static char act_clone_events[32];
 static int act_clone_event_count;
-static int32_t act_clone_bound_resource;
+static KinokoActResource* act_clone_bound_resource;
 static void act_clone_event(char event) {
     if (act_clone_event_count < (int)sizeof(act_clone_events))
         act_clone_events[act_clone_event_count++] = event;
 }
 static KinokoActResource* __fastcall probe_clone_resource(KinokoActResource* self, void *unused) {
     act_clone_event('R');
-    return kinoko_method_clone_texture_resource((KinokoActResource*)(uintptr_t)(self), unused);
+    return kinoko_method_clone_texture_resource(self, unused);
 }
 static KinokoActLayer* __fastcall probe_clone_layer(KinokoActLayer* self, void *unused) {
     act_clone_event('L');
-    return kinoko_method_clone_act_layer((KinokoActLayer*)(uintptr_t)(self), unused);
+    return kinoko_method_clone_act_layer(self, unused);
 }
 static KinokoActKey* __fastcall probe_clone_key(KinokoActKey* self, void *unused) {
     act_clone_event('K');
-    return kinoko_method_clone_act_key((KinokoActKey*)(uintptr_t)(self), unused);
+    return kinoko_method_clone_act_key(self, unused);
 }
 static KinokoActLayout* __fastcall probe_clone_layout(KinokoActLayout* self, void *unused) {
     act_clone_event('O');
-    return kinoko_method_clone_c2d_layout((KinokoActLayout*)(uintptr_t)(self), unused);
+    return kinoko_method_clone_c2d_layout(self, unused);
 }
-static int32_t __fastcall probe_clone_bind_layout(int32_t self, void *unused, int32_t layer) {
-    (void)unused;
+static int32_t __fastcall probe_clone_bind_layout(KinokoActLayout *self, void *unused, KinokoActLayer *layer) {
     act_clone_event('B');
-    act_clone_bound_resource = *(int32_t *)(intptr_t)(layer + 100);
-    return kinoko_method_layout_set_layer((KinokoActLayout*)(intptr_t)self, NULL, (KinokoActLayer*)(intptr_t)layer);
+    memcpy(&act_clone_bound_resource, (const unsigned char*)layer + 100, sizeof(act_clone_bound_resource));
+    return kinoko_method_layout_set_layer(self, unused, layer);
 }
 static int32_t __fastcall probe_clone_set_resource(KinokoActLayer *self, void *unused, KinokoActResource *resource) {
     act_clone_event('A');
@@ -83,7 +82,7 @@ static int test_act_virtual_clone(void) {
         kinoko_act_key_methods_storage.clone = probe_clone_key;
         kinoko_act_layout_methods_storage.clone = probe_clone_layout;
         kinoko_act_layout_methods_storage.associate = probe_clone_bind_layout;
-        act_clone_event_count = 0; act_clone_bound_resource = 0;
+        act_clone_event_count = 0; act_clone_bound_resource = NULL;
         KinokoActDocument *copy = kinoko_act_clone((KinokoActDocument *)source, NULL);
         kinoko_texture_resource_methods_storage.clone = resource_clone;
         kinoko_act_layer_methods_storage.clone = layer_clone;
@@ -93,7 +92,7 @@ static int test_act_virtual_clone(void) {
         CHECK(copy);
         const int32_t *cloned = (const int32_t *)copy;
         CHECK(act_clone_event_count == 6 && memcmp(act_clone_events, "RLKOBA", 6) == 0);
-        CHECK(act_clone_bound_resource == PTR(resource)); // bind before resource reassociation
+        CHECK(act_clone_bound_resource == (KinokoActResource*)resource); // bind before resource reassociation
         CHECK(cloned[53] - cloned[52] == 4 && cloned[57] - cloned[56] == 4);
         CHECK(cloned[0] == PTR(&kinoko_act_document_methods_storage) && cloned[1] == 37 && cloned[2] == 900 && cloned[3] == 600);
         CHECK(strcmp(kinoko_string_data((const void*)(intptr_t)(PTR(copy) + 16)), kinoko_string_data((const void*)(intptr_t)(PTR(source) + 16))) == 0);

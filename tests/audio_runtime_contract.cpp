@@ -299,7 +299,8 @@ int main() {
     CHECK(manager.retired.head->size() == 1 && manager.retired.head->front() == queued);
     CHECK(g_kinoko_bgm_track.buffer.get() == &retired_buffer && fading_tracks.empty());
     release_retired_requests_locked();
-    CHECK(!kinoko_audio_handle_lookup(&manager.handles, queued) && kinoko_active_bgm_slot == first);
+    CHECK(!kinoko_audio_handle_lookup(&manager.handles, queued) &&
+          static_cast<std::uint32_t>(kinoko_active_bgm_slot) == first);
 
     allocations_before_failure = 0;
     kinoko_bgm_service_all_locked();
