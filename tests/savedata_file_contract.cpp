@@ -263,7 +263,10 @@ void check_serialization_guards(HSQUIRRELVM vm,Files& files) {
     rejected_save("scalar_null","null root save fails");
 
     // Both arrays have the same small wire footprint. Only their lengths differ.
-    evaluate(vm, "sparse <- { slots=array(1048576) }; sparse_loaded <- {};");
+    evaluate(vm, R"sq(
+        sparse <- { slots=array(1048576) };
+        sparse_loaded <- {};
+    )sq");
     require(file_call(vm, saved, "sparse", true), "save a sparse array at the length limit");
     require(file_call(vm, saved, "sparse_loaded", false), "load a sparse array at the length limit");
     evaluate(vm, R"sq(
