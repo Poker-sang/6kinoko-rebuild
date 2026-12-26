@@ -262,6 +262,18 @@ void check_serialization_guards(HSQUIRRELVM vm,Files& files) {
     rejected_save("scalar_string","string root save fails");
     rejected_save("scalar_null","null root save fails");
 
+    // Both arrays have the same small wire footprint. Only their lengths differ.
+    evaluate(vm, "sparse <- { slots=array(1048576) }; sparse_loaded <- {};");
+    require(file_call(vm, saved, "sparse", true), "save a sparse array at the length limit");
+    require(file_call(vm, saved, "sparse_loaded", false), "load a sparse array at the length limit");
+    evaluate(vm, R"sq(
+        assert(sparse_loaded.slots.len()==1048576 && sparse_loaded.slots[1048575]==null);
+        sparse_loaded=null;
+        sparse.slots.append(null);
+    )sq");
+    rejected_save("sparse", "one extra null element must not replace a readable save");
+    evaluate(vm, "sparse=null;");
+
     // A valid compressed tree built independently of the writer reaches the
     // reader's own depth guard, well below the file buffer's byte limit.
     encoded_fixture(too_deep,nested_table_wire(257));
@@ -356,6 +368,10 @@ int main() {
         raw.clear(); field(raw,OT_STRING,"missing"); word(raw,0x1000000);
         encoded_fixture(bad,raw);
         require(!file_call(vm,bad,"blank",false),"declared string must fit in the remaining input");
+        raw.clear(); field(raw, OT_ARRAY, "slots"); word(raw, 1048577);
+        word(raw, OT_NULL); word(raw, OT_NULL);
+        encoded_fixture(bad, raw);
+        require(!file_call(vm, bad, "blank", false), "reject a complete wire array one past the length limit");
         require(sq_gettop(vm)==0,"final stack balance");
         std::puts("PASS: savedata file roundtrip, independent wire fixtures, scalar widths and file failures");
     } catch(const std::exception& error) {
