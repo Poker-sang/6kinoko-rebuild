@@ -7,6 +7,7 @@
 #include "kinoko/map_layout_records.hpp"
 #include "kinoko/legacy_memory.hpp"
 #include "kinoko/native_buffer.h"
+#include "allocation_failure.hpp"
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -70,9 +71,12 @@ struct Fixture {
     }
 };
 void complete_pointer_copies() {
+    using kinoko::test::allocations_before_failure;
     Fixture f;
     f.placements();
+    const int before = index_rebuilds;
     require(f.bind() == 0, "bind valid MCD resources");
+    require(index_rebuilds == before + 1, "initial binding rebuilds the chip index");
     require(f.map.owning_layer == reinterpret_cast<KinokoActLayer *>(&f.layer), "preserve full owner pointer");
     require(buffer_count(f.map.chip_references) == 3 && buffer_count(f.map.texture_references) == 3,
         "one native pointer per placement");
@@ -83,7 +87,21 @@ void complete_pointer_copies() {
     }
     require(!buffer_value(f.map.chip_references, 2) && !buffer_value(f.map.texture_references, 2),
         "missing chip retains null reference slots");
-    require(f.bind() == 0, "repeated binding succeeds");
+    // Fail each allocation through the final native buffer replacement.
+    // A retry appends the new references once, even after a partial bind.
+    for (int fail = 0; ; ++fail) {
+        allocations_before_failure = fail;
+        const auto result = f.bind();
+        const bool failed_allocation = allocations_before_failure == -1;
+        allocations_before_failure = -1;
+        require(index_rebuilds == before + fail + 2, "each rebind rebuilds the chip index once");
+        if (result == 0) {
+            require(!failed_allocation && fail > 0, "repeated binding succeeds after allocation failures");
+            break;
+        }
+        require(failed_allocation && result == failure, "binding translates allocation failure");
+        require(buffer_count(f.map.texture_references) == 3, "failed bind keeps existing texture references");
+    }
     require(buffer_count(f.map.chip_references) == 3 && buffer_count(f.map.texture_references) == 6,
         "original contract replaces chip references but appends texture references");
     for (size_t i = 0; i < 6; ++i) {
@@ -143,8 +161,10 @@ extern "C" kinoko_mcd_texture *kinoko_mcd_find_texture(kinoko_mcd_data *data, ui
 }
 int main() {
     try {
-        complete_pointer_copies(); range_validation(); binding_state();
-        require(index_rebuilds == 6, "preserve cache rebuild calls before reference validation");
+        complete_pointer_copies();
+        const int before_validation = index_rebuilds;
+        range_validation(); binding_state();
+        require(index_rebuilds == before_validation + 4, "preserve cache rebuild calls before reference validation");
         std::puts("map layer binding contract passed");
         return 0;
     } catch (const std::exception &e) {

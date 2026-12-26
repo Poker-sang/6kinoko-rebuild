@@ -7,6 +7,7 @@
 #include "kinoko/quad_render.h"
 #include "kinoko/texture_store.h"
 #include "kinoko/native_buffer.h"
+#include "allocation_failure.hpp"
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -49,6 +50,7 @@ static void __fastcall world(KinokoActLayer*,void*,float *x,float *y,float *z) {
 static const ChipDefinition *definition(kinoko_mcd_chip &chip) { return reinterpret_cast<const ChipDefinition*>(chip.bytes); }
 #define CHECK(x) do { if(!(x)) { std::fprintf(stderr,"MCD line %d\n",__LINE__);return 1; } } while(0)
 int main() {
+    using kinoko::test::allocations_before_failure;
     kinoko_mcd_chip chips[4]{};
     const uint32_t ids[]={9,2,0,1};
     for(int i=0;i<4;++i) {
@@ -107,6 +109,10 @@ int main() {
     CHECK(map.render_quads.begin[0].positions[0].x==26 && map.render_quads.begin[0].positions[0].y==48);
     CHECK(map.render_quads.begin[0].vertices[0].color==0x7fffffffu);
     CHECK(map.chip_sprites.begin[1].quad.positions[0].x==0 && map.chip_sprites.begin[1].quad.vertices[0].color==0xffffffffu);
+    allocations_before_failure=0;
+    CHECK(kinoko_map_update_visible(layout,0,0,100,100)==E_FAIL && allocations_before_failure==-1);
+    CHECK(map.render_count==0); // Draw must not resubmit the previous update.
+    CHECK(kinoko_map_update_visible(layout,0,0,100,100)==0 && map.render_count==1);
     CHECK(set_chip_rectangle(layout,1,32,0,32,16));
     // Reject a bad final span after the earlier buffers have been copied.
     const auto indices = map.chip_indices;
@@ -135,5 +141,31 @@ int main() {
     kinoko_clear_map_layout((KinokoActLayout*)(uintptr_t)(address(&map)));
     CHECK(!map.chip_sprites.begin && !map.chip_definitions.begin && !map.changed_chips.begin && !map.chip_indices.begin);
     CHECK(resource.data==&data && textures[0].handle==1); // cache never owns MCD/textures
+
+    // Two records with ID zero have a final sorted index of one but only
+    // one cache slot. The uncached render path must still handle both placements.
+    map={};
+    map.maximum_chip_id=-1;
+    map.cached_chip_resource=layer.resource;
+    map.owning_layer=reinterpret_cast<KinokoActLayer*>(&layer);
+    data.chip_count=2;
+    for (unsigned i=0; i<2; ++i) {
+        chips[i].chip_id=0;
+        ChipView(chips[i].bytes).set(&ChipDefinition::chip_id,uint32_t{0});
+    }
+    rebuild_chip_index(layout);
+    CHECK(map.chip_indices.begin[0]==1 && refresh_chip_sprite(layout,definition(chips[0]))==E_FAIL);
+    CHECK(map.chip_sprite_count==1 && !map.chip_sprites.begin[0].valid);
+    placement.chip_id=0;
+    Placement placements[]={placement,placement};
+    kinoko_native_buffer_replace(&map.placements,placements,sizeof(placements));
+    kinoko_mcd_texture* missing=nullptr;
+    kinoko_native_buffer_replace(&map.texture_references,&missing,sizeof(missing));
+    CHECK(kinoko_map_update_visible(layout,0,0,100,100)==0 && map.render_count==2);
+    CHECK(!map.render_quads.begin[0].texture && map.render_quads.begin[1].texture==textures[0].handle);
+    map.chip_definitions.end=map.chip_definitions.begin+1;
+    CHECK(!set_chip_rectangle(layout,0,17,0,8,8)); // sorted index is beyond the shorter definition range
+    CHECK(ChipView(chips[0].bytes).get(&ChipDefinition::source_left)==17 && !map.changed_chips.begin);
+    kinoko_clear_map_layout(layout);
     return 0;
 }

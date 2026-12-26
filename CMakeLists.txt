@@ -656,6 +656,10 @@ set_source_files_properties(
     tests/stage_owner_contract.cpp
     src/reconstructed/act_document.cpp
     src/reconstructed/act_document_clone.cpp
+    # kinoko_native_buffer_replace can throw on allocation failure.
+    src/reconstructed/act_texture_io.cpp
+    src/reconstructed/map_chip_cache.cpp
+    src/reconstructed/map_layer_binding.cpp
     src/reconstructed/actor_manager.cpp
     tests/actor_manager_contract.cpp
     src/reconstructed/string_glyph_cache.cpp
@@ -697,7 +701,7 @@ target_link_libraries(kinoko_act_resource_pass_contract PRIVATE kinoko_legacy_st
 target_compile_options(kinoko_act_resource_pass_contract PRIVATE /O2)
 add_asset_free_test(act_resource_pass_contract kinoko_act_resource_pass_contract)
 
-add_executable(kinoko_map_layer_binding_contract tests/map_layer_binding_contract.cpp
+add_executable(kinoko_map_layer_binding_contract tests/map_layer_binding_contract.cpp tests/allocation_failure.cpp
     src/reconstructed/map_layer_binding.cpp src/reconstructed/native_buffer.cpp)
 target_include_directories(kinoko_map_layer_binding_contract PRIVATE include)
 add_asset_free_test(map_layer_binding_contract kinoko_map_layer_binding_contract)
@@ -831,7 +835,7 @@ target_include_directories(kinoko_mesh_layout_contract PRIVATE include)
 target_link_libraries(kinoko_mesh_layout_contract PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/d3dx9_33.lib")
 add_test(NAME mesh_layout_contract COMMAND kinoko_mesh_layout_contract)
 
-add_executable(kinoko_map_chip_cache_contract tests/map_chip_cache_contract.cpp
+add_executable(kinoko_map_chip_cache_contract tests/map_chip_cache_contract.cpp tests/allocation_failure.cpp
     src/reconstructed/map_chip_cache.cpp src/reconstructed/act_map.cpp
     src/reconstructed/map_layout_lifetime.cpp src/reconstructed/native_buffer.cpp)
 target_include_directories(kinoko_map_chip_cache_contract PRIVATE include)

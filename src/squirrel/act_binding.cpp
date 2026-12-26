@@ -57,6 +57,7 @@
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
+#include <exception>
 #include <initializer_list>
 #include <iterator>
 #include <map>
@@ -1301,13 +1302,15 @@ int32_t kinoko_map_get_chip_id(SQVM* vm) {
 
 int32_t kinoko_map_prearrangement(SQVM* vm) {
     auto* layout = native_instance_argument<KinokoActLayout>(vm, nullptr);
-    struct kinoko_mcd_data *data = kinoko_map_cached_chip_data(layout);
-    if (layout == 0 || data == nullptr) {
-        sq_pushinteger(vm, (int32_t)E_FAIL);
-        return 1;
+    int32_t result = layout && kinoko_map_cached_chip_data(layout) ? S_OK : E_FAIL;
+    if (result == S_OK) {
+        try {
+            kinoko::map::prepare_placements(layout);
+        } catch (const std::exception&) {
+            result = E_FAIL;
+        }
     }
-    kinoko::map::prepare_placements(layout);
-    sq_pushinteger(vm, 0);
+    sq_pushinteger(vm, result);
     return 1;
 }
 

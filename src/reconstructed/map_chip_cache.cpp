@@ -136,7 +136,10 @@ int32_t refresh_chip_sprite(KinokoActLayout *layout,const ChipDefinition *source
         }
         map.set(&LayoutRecord::chip_sprite_count,static_cast<int32_t>(count(sprites.load())));
     }
-    auto &cached=sprites.get(&ChipSpriteBuffer::begin)[index];
+    // Duplicate IDs can produce more sorted records than ID-indexed cache slots.
+    const auto storage=sprites.load();
+    if(!storage.begin || static_cast<uint32_t>(index)>=count(storage)) return E_FAIL;
+    auto &cached=storage.begin[index];
     if(std::memcmp(&chip,&cached.definition,sizeof(chip))) cached.valid=0;
     if(cached.valid) return S_OK;
     cached.definition=chip;
@@ -172,13 +175,15 @@ bool set_chip_rectangle(KinokoActLayout *layout,int32_t id,int16_t x,int16_t y,i
     chip.set(&ChipDefinition::width,width);chip.set(&ChipDefinition::height,height);
     const LayoutView map(layout);
     const auto definitions=map.get(&LayoutRecord::chip_definitions);
+    const auto definition_count=count(definitions);
     // 43605F compares ID against DEFINITION COUNT (not maximum ID). Preserve
     // mutation-before-failure and the original index-zero exclusion.
-    if(id<0 || static_cast<uint32_t>(id)>=count(definitions)) return false;
+    if(id<0 || static_cast<uint32_t>(id)>=definition_count) return false;
     const auto indices=map.get(&LayoutRecord::chip_indices);
     if(static_cast<uint32_t>(id)>=count(indices)) return false; // malformed-layout guard
     const auto index=indices.begin[id];
-    if(index<=0 || static_cast<uint32_t>(index)>=data->chip_count) return false;
+    if(index<=0 || static_cast<uint32_t>(index)>=data->chip_count ||
+        static_cast<uint32_t>(index)>=definition_count) return false;
     definitions.begin[index]=chip.load();
     auto pending=map.view(&LayoutRecord::changed_chips);
     const auto size=count(pending.load());
