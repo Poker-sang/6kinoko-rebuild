@@ -149,14 +149,32 @@ int main() {
     Placement pair[2]{};
     for (int i=0;i<2;++i) { pair[i].chip_id=7; pair[i].left=i*16; pair[i].top=16; }
     fixture.maps[8].placements={pair,pair+2,nullptr};
-    fixture.rider.collision_scan_cache[7]=1;
-    int32_t count=0;
-    CHECK(kinoko_collision_query_actor_map(fixture.collision(),fixture.layouts[8],actor(fixture.rider),7,&count));
-    CHECK(count==2 && fixture.state.hits.begin[0].index==1 && fixture.state.hits.begin[1].index==0);
-    CHECK(fixture.rider.collision_scan_cache[7]==0);
-    count=0;
-    CHECK(kinoko_collision_query_actor_map(fixture.collision(),fixture.layouts[8],actor(fixture.rider),8,&count));
-    CHECK(count==2 && fixture.state.hits.begin[0].layout==&pair[0] && fixture.state.hits.begin[1].layout==&pair[1]);
+    const auto query=[&](KinokoActLayout* layout,int32_t slot) {
+        int32_t count=0;
+        CHECK(kinoko_collision_query_actor_map(fixture.collision(),layout,actor(fixture.rider),slot,&count));
+        return count;
+    };
+    auto& hint=fixture.rider.collision_scan_cache[7];
+    hint=1;
+    CHECK(query(fixture.layouts[8],7)==2);
+    CHECK(fixture.state.hits.begin[0].index==1 && fixture.state.hits.begin[1].index==0 && hint==0);
+    // Translating the leftmost record below INT32_MIN must not stop the
+    // forward scan before the visible second record.
+    pair[0].left=INT32_MIN;
+    fixture.layers[8].position_x=-1;
+    CHECK(query(fixture.layouts[8],7)==1 && fixture.state.hits.begin[0].index==1 && hint==1);
+    // Registering a layer at the front can move a shorter layout into slot 7.
+    CHECK(query(fixture.layouts[7],7)==1 && fixture.state.hits.begin[0].layout==&fixture.placements[7] && hint==0);
+    // The rightmost record can also cross INT32_MAX at a valid scan start.
+    pair[0].left=0;
+    pair[1].left=INT32_MAX;
+    fixture.layers[8].position_x=1;
+    hint=1;
+    CHECK(query(fixture.layouts[8],7)==1 && fixture.state.hits.begin[0].index==0 && hint==0);
+    pair[1].left=16;
+    fixture.layers[8].position_x=0;
+    CHECK(query(fixture.layouts[8],8)==2);
+    CHECK(fixture.state.hits.begin[0].layout==&pair[0] && fixture.state.hits.begin[1].layout==&pair[1]);
     const auto hits = fixture.state.hits;
     int32_t invalid_count = -1;
     CHECK(!kinoko_map_collision_append(fixture.collision(), &invalid_count, chip.bytes, pair, 0));
