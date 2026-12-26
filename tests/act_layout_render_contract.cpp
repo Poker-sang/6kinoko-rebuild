@@ -8,15 +8,15 @@
 #include "kinoko/quad_render.h"
 #include "kinoko/string_layout.h"
 #include "kinoko/act_layer_access.h"
+#include "allocation_failure.hpp"
 #include <cmath>
 #include <cstdio>
 #include <vector>
 using namespace kinoko::act;
-using kinoko::legacy::address;
 static StringGlyphRecord glyph{};
 static std::vector<int> calls;
 static int queries=0,world_calls=0,submitted=0,appended=0;
-static bool query_ok=true;
+static bool query_ok=true, rebuild_ok=false;
 static DWORD state_values[256]{};
 extern "C" {
 KinokoGraphics kinoko_graphics{};
@@ -29,7 +29,7 @@ KinokoActLayer *__fastcall kinoko_act_layer_world_position(KinokoActLayer *layer
 uint32_t kinoko_string_queue_size(KinokoStringLayout*) { return 1; }
 void* kinoko_string_queue_at(KinokoStringLayout*,uint32_t) { return &glyph; }
 int32_t kinoko_string_add_character(KinokoStringLayout*,const char*) { ++appended;return 1; }
-int32_t kinoko_string_rebuild_queue(KinokoStringLayout*) { return 0; }
+int32_t kinoko_string_rebuild_queue(KinokoStringLayout*) { return rebuild_ok; }
 }
 static uint8_t __fastcall query(KinokoActResource *resource,void*,const void*,KinokoActResource **out) {
     ++queries;*out=query_ok ? resource : nullptr;return query_ok;
@@ -91,14 +91,23 @@ int main() {
     pending.assign("A",1);
     glyph.x=10;glyph.y=6;glyph.height=20;
     glyph.quad.base_positions={{{0,0,0},{8,0,0},{0,20,0},{8,20,0}}};
-    layer.visible=0;CHECK(kinoko_method_update_string_layout((KinokoStringLayout*)(uintptr_t)(address(&text)), nullptr)==0);
-    CHECK(appended==1 && pending.length()==0 && displayed.length()==1);
-    layer.visible=1;CHECK(kinoko_method_update_string_layout((KinokoStringLayout*)(uintptr_t)(address(&text)), nullptr)==0);
+    auto* string_layout = reinterpret_cast<KinokoStringLayout*>(&text);
+    layer.visible = 0;
+    kinoko::test::allocations_before_failure = 0;
+    CHECK(kinoko_method_update_string_layout(string_layout, nullptr) == E_OUTOFMEMORY);
+    CHECK(kinoko::test::allocations_before_failure == -1 && text.rebuild && appended == 1);
+    CHECK(pending.length() == 1 && !displayed.length());
+    CHECK(kinoko_method_update_string_layout(string_layout, nullptr) == E_OUTOFMEMORY);
+    CHECK(text.rebuild && pending.length() == 1 && appended == 1);
+    rebuild_ok = true;
+    CHECK(kinoko_method_update_string_layout(string_layout, nullptr) == 0);
+    CHECK(!text.rebuild && appended == 2 && !pending.length() && displayed.length() == 1);
+    layer.visible=1;CHECK(kinoko_method_update_string_layout(string_layout, nullptr)==0);
     CHECK(glyph.quad.positions[0].x==19 && glyph.quad.positions[0].y==12);
     CHECK(glyph.quad.vertices[0].color==0xff00ff01u);
     state_values[19]=9;state_values[20]=8;state_values[171]=7;state_values[27]=6;
     calls.clear();const auto before=world_calls;
-    CHECK(kinoko_method_draw_string_layout((KinokoStringLayout*)(uintptr_t)(address(&text)), nullptr, 0, 0)==0);
+    CHECK(kinoko_method_draw_string_layout(string_layout, nullptr, 0, 0)==0);
     CHECK(world_calls==before && kinoko_renderer.state.filter==2);
     CHECK(state_values[19]==9 && state_values[20]==8 && state_values[27]==6);
     pending.destroy();displayed.destroy();

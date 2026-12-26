@@ -2043,7 +2043,8 @@ template<int Method> int32_t string_method(SQVM* vm) {
             KinokoStringLayout* source=nullptr;
             if(sq_gettype(machine,2)!=OT_NULL && SQ_FAILED(sq_getinstanceup(machine,2,reinterpret_cast<SQUserPointer*>(&source),nullptr)))
                 return sq_throwerror(machine,"expected CStringLayout");
-            result=kinoko_string_replicate((KinokoStringLayout*)(uintptr_t)(object), (KinokoStringLayout*)(uintptr_t)(source));
+            result = kinoko_string_replicate(object, source);
+            if (source && !result) return sq_throwerror(machine, "CStringLayout allocation failed");
         } else result=kinoko_string_mark_rebuild((KinokoStringLayout*)(uintptr_t)(object));
         sq_pushbool(machine,result!=0);return 1;
     } catch(...) { return sq_throwerror(machine,"CStringLayout allocation failed"); }

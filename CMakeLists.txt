@@ -546,8 +546,9 @@ add_executable(kinoko_bitmap_contract tests/bitmap_contract.cpp src/reconstructe
 target_include_directories(kinoko_bitmap_contract PRIVATE include)
 add_asset_free_test(bitmap_contract kinoko_bitmap_contract)
 
-add_executable(kinoko_string_atlas_contract tests/string_atlas_contract.cpp src/reconstructed/string_render.cpp)
-target_link_libraries(kinoko_string_atlas_contract PRIVATE kinoko_legacy_string)
+add_executable(kinoko_string_atlas_contract tests/string_atlas_contract.cpp tests/allocation_failure.cpp
+    src/reconstructed/string_render.cpp src/reconstructed/string_text.cpp src/reconstructed/string_glyph_cache.cpp)
+target_link_libraries(kinoko_string_atlas_contract PRIVATE kinoko_legacy_string user32)
 add_asset_free_test(string_atlas_contract kinoko_string_atlas_contract)
 
 add_executable(kinoko_texture_store_contract tests/texture_store_contract.cpp)
@@ -815,7 +816,7 @@ add_executable(kinoko_camera_contract tests/camera_contract.cpp
 target_include_directories(kinoko_camera_contract PRIVATE include)
 add_test(NAME camera_contract COMMAND kinoko_camera_contract)
 
-add_executable(kinoko_act_layout_render_contract tests/act_layout_render_contract.cpp
+add_executable(kinoko_act_layout_render_contract tests/act_layout_render_contract.cpp tests/allocation_failure.cpp
     src/reconstructed/quad_transform.cpp
     src/reconstructed/angle_math.cpp
     src/reconstructed/act_layout.cpp src/reconstructed/string_layout_render.cpp

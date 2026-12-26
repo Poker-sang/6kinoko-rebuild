@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -117,18 +118,26 @@ extern "C" int32_t kinoko_string_rebuild_queue(KinokoStringLayout* receiver) {
     const kinoko::native::RecordView<kinoko::act::StringLayoutRecord> record(receiver);
     StringView text(record.bytes(&kinoko::act::StringLayoutRecord::text));
     StringView queue(record.bytes(&kinoko::act::StringLayoutRecord::pending));
-    std::string pending(text.data(),text.length());
-    pending.append(queue.data(),queue.length());
-    text.assign("",0);
-    queue.assign("",0);
+    if (text.length() || queue.length()) {
+        try {
+            std::string pending(text.data(), text.length());
+            pending.append(queue.data(), queue.length());
+            // Preserve 441160's truncation at the first NUL.
+            const auto bytes = static_cast<uint32_t>(std::strlen(pending.c_str()));
+            if (!queue.assign(pending.data(), bytes)) return 0;
+        } catch (const std::bad_alloc&) {
+            return 0;
+        } catch (const std::length_error&) {
+            return 0;
+        }
+        text.clear();
+    }
     using Layout=kinoko::act::StringLayoutRecord;
     record.set(&Layout::rebuild,uint8_t{1});
     record.set(&Layout::cursor_x,0);
     record.set(&Layout::cursor_y,0);
     record.set(&Layout::line_height,record.get(&Layout::font_height));
     record.set(&Layout::maximum_width,0);
-    // Original passes the concatenated buffer through strlen (441160).
-    queue.append(pending.c_str(),static_cast<uint32_t>(std::strlen(pending.c_str())));
     const uint32_t count=kinoko_string_queue_size(layout);
     for(uint32_t i=0;i<count;++i) {
         auto* sprite=kinoko_string_queue_at(layout, i);
@@ -174,8 +183,7 @@ extern "C" KinokoStringLayout* kinoko_construct_string_layout(KinokoStringLayout
     // Original CP932 face name, 13 bytes before its NUL terminator.
     static const char face[]="\x82\x6c\x82\x72\x20\x83\x53\x83\x56\x83\x62\x83\x4e";
     const StringView name(text.bytes(&Layout::face));
-    name.assign(face, sizeof(face) - 1);
-    if (name.length() != sizeof(face) - 1) {
+    if (!name.assign(face, sizeof(face) - 1)) {
         destroy_storage(layout);
         return nullptr;
     }
@@ -211,8 +219,8 @@ extern "C" void kinoko_clear_string_layout(KinokoStringLayout* layout) {
     using Layout=kinoko::act::StringLayoutRecord;
     const kinoko::native::RecordView<Layout> text(layout);
     text.set(&Layout::methods,kinoko_string_layout_methods());
-    StringView(text.bytes(&Layout::text)).assign("",0);
-    StringView(text.bytes(&Layout::pending)).assign("",0);
+    StringView(text.bytes(&Layout::text)).clear();
+    StringView(text.bytes(&Layout::pending)).clear();
     kinoko_string_rebuild_queue(layout);
     kinoko_string_prune_atlases(layout);
     destroy_storage(layout);
@@ -275,9 +283,7 @@ extern "C" KinokoStringLayout* __fastcall kinoko_method_clone_string_layout(Kino
     const kinoko::native::RecordView<Layout> target(out), origin(source);
     for (auto member : {&Layout::text, &Layout::pending, &Layout::face}) {
         const StringView from(origin.bytes(member)), to(target.bytes(member));
-        to.assign(from, 0, UINT32_MAX);
-        if (to.length() != from.length() || std::memcmp(to.data(), from.data(), from.length()) != 0)
-            return nullptr;
+        if (!to.assign(from, 0, UINT32_MAX)) return nullptr;
     }
     // Copy the style and tail fields without touching padding or cache owners.
     std::copy_n(origin.bytes(&Layout::font_height), offsetof(Layout, edge) - offsetof(Layout, font_height),

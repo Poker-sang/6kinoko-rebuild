@@ -22,7 +22,10 @@ extern "C" int32_t __fastcall kinoko_method_update_string_layout(KinokoStringLay
     const TextView text(layout);
     auto *layer=text.get(&TextRecord::layer);
     if(!layer) return E_FAIL;
-    if(text.get(&TextRecord::rebuild)) { kinoko_string_rebuild_queue(layout);text.set(&TextRecord::rebuild,uint8_t{0}); }
+    if (text.get(&TextRecord::rebuild)) {
+        if (!kinoko_string_rebuild_queue(layout)) return E_OUTOFMEMORY;
+        text.set(&TextRecord::rebuild, uint8_t{0});
+    }
     StringView pending(text.bytes(&TextRecord::pending)),displayed(text.bytes(&TextRecord::text));
     // Original consumes pending multibyte characters before visibility testing.
     if(pending.length()) {
@@ -35,8 +38,13 @@ extern "C" int32_t __fastcall kinoko_method_update_string_layout(KinokoStringLay
             kinoko_string_add_character(layout,character);
             cursor=next;
         }
-        displayed.append(pending.data(),static_cast<uint32_t>(cursor-pending.data()));
-        pending.assign("",0);
+        const auto bytes = static_cast<uint32_t>(cursor - pending.data());
+        if (!displayed.append(pending.data(), bytes)) {
+            // The glyphs were already queued. Rebuild before retrying the text.
+            text.set(&TextRecord::rebuild, uint8_t{1});
+            return E_OUTOFMEMORY;
+        }
+        pending.clear();
     }
     const kinoko::map::LayerView owner(layer);
     if(!owner.get(&kinoko::map::LayerRecord::visible)) return 0;

@@ -45,10 +45,13 @@ public:
         return result;
     }
     void destroy() const noexcept;
-    void assign(const char* source, std::uint32_t size) const;
-    void assign(StringView source, std::uint32_t position, std::uint32_t size) const;
-    void append(const char* source, std::uint32_t size) const;
-    void append(StringView source, std::uint32_t position, std::uint32_t size) const;
+    // Clear in place, including inline records that have no native owner yet.
+    void clear() const noexcept;
+    // Failed writes leave the previous text intact.
+    bool assign(const char* source, std::uint32_t size) const noexcept;
+    bool assign(StringView source, std::uint32_t position, std::uint32_t size) const noexcept;
+    bool append(const char* source, std::uint32_t size) const noexcept;
+    bool append(StringView source, std::uint32_t position, std::uint32_t size) const noexcept;
     bool reserve(std::uint32_t capacity, bool shrink) const;
     // Borrowed buffer, including short storage; invalidated by mutation.
     // Its lifetime belongs to this record's native string owner.

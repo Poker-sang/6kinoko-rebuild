@@ -1,36 +1,43 @@
 #include "kinoko/string_layout.h"
+#include "kinoko/act_host.h"
 #include "kinoko/act_layout_records.hpp"
 #include "kinoko/string_atlas_records.hpp"
-#include "kinoko/legacy_memory.hpp"
 #include "kinoko/legacy_string.hpp"
 #include <windows.h>
 #include <algorithm>
+#include <cstring>
 #include <deque>
-#include <cstdlib>
 #include <map>
 #include <new>
-#include <stdexcept>
 
-#include "kinoko/act_host.h"
 namespace {
-
-
-using kinoko::legacy::field;
-using kinoko::legacy::pointer;
-using kinoko::legacy::address;
 using kinoko::legacy::StringView;
+using kinoko::render::QuadRecord;
+using GlyphRecord = kinoko::act::StringGlyphRecord;
+using Layout = kinoko::act::StringLayoutRecord;
+
 struct Glyph {
-    alignas(4) unsigned char bytes[256];
-    Glyph() { auto quad=kinoko::native::RecordView<kinoko::act::StringGlyphRecord>(bytes).view(&kinoko::act::StringGlyphRecord::quad); quad.set(&kinoko::render::QuadRecord::vtable, kinoko_act_host_symbols()->chip_quad_vtable); quad.set(&kinoko::render::QuadRecord::texture, int32_t{0}); }
-    Glyph(const Glyph& other) : Glyph() { *this=other; }
-    Glyph& operator=(const Glyph& other) {
-        std::copy_n(other.bytes,20,bytes);
-        std::copy_n(other.bytes+24,232,bytes+24);return *this;
+    alignas(GlyphRecord) unsigned char bytes[sizeof(GlyphRecord)];
+    kinoko::render::QuadView quad() noexcept {
+        return kinoko::native::RecordView<GlyphRecord>(bytes).view(&GlyphRecord::quad);
     }
-    ~Glyph() { kinoko::native::RecordView<kinoko::act::StringGlyphRecord>(bytes).view(&kinoko::act::StringGlyphRecord::quad).set(&kinoko::render::QuadRecord::vtable, kinoko_act_host_symbols()->color_vtable); }
+    Glyph() {
+        quad().set(&QuadRecord::vtable, kinoko_act_host_symbols()->chip_quad_vtable);
+        quad().set(&QuadRecord::texture, int32_t{0});
+    }
+    Glyph(const Glyph& other) : Glyph() { *this = other; }
+    Glyph& operator=(const Glyph& other) noexcept {
+        // Keep the destination quad's vtable when replicating a sprite.
+        constexpr auto quad_start = offsetof(GlyphRecord, quad);
+        constexpr auto texture = quad_start + offsetof(QuadRecord, texture);
+        std::copy_n(other.bytes, quad_start, bytes);
+        std::copy_n(other.bytes + texture, sizeof(bytes) - texture, bytes + texture);
+        return *this;
+    }
+    ~Glyph() { quad().set(&QuadRecord::vtable, kinoko_act_host_symbols()->color_vtable); }
 };
-static_assert(sizeof(Glyph) == sizeof(kinoko::act::StringGlyphRecord));
-static_assert(offsetof(kinoko::act::StringGlyphRecord, atlas) == 252);
+static_assert(sizeof(Glyph) == sizeof(GlyphRecord));
+static_assert(offsetof(GlyphRecord, atlas) == 252);
 struct ReplicaPage {
     std::shared_ptr<void> owner;
     size_t glyphs = 0;
@@ -40,18 +47,15 @@ struct GlyphQueue {
     ReplicaPages borrowed;
     std::deque<Glyph> glyphs;
 };
-using LayoutRecord=kinoko::act::StringLayoutRecord;
 GlyphQueue* storage(KinokoStringLayout* layout) {
-    const kinoko::native::RecordView<LayoutRecord> record(layout);
-    return static_cast<GlyphQueue*>(record.get(&LayoutRecord::glyph_owner));
+    const kinoko::native::RecordView<Layout> record(layout);
+    return static_cast<GlyphQueue*>(record.get(&Layout::glyph_owner));
 }
 void set_storage(KinokoStringLayout* layout,GlyphQueue* value) {
-    const kinoko::native::RecordView<LayoutRecord> record(layout);
-    record.set(&LayoutRecord::glyph_owner,static_cast<void*>(value));
+    const kinoko::native::RecordView<Layout> record(layout);
+    record.set(&Layout::glyph_owner,static_cast<void*>(value));
 }
 std::deque<Glyph>& queue(KinokoStringLayout* layout) { return storage(layout)->glyphs; }
-using Layout=kinoko::act::StringLayoutRecord;
-using GlyphRecord=kinoko::act::StringGlyphRecord;
 void* atlas_of(Glyph& glyph) {
     return kinoko::native::RecordView<GlyphRecord>(glyph.bytes).get(&GlyphRecord::atlas);
 }
@@ -71,13 +75,30 @@ void pop(GlyphQueue& queue, bool front) {
     if (page != queue.borrowed.end() && !--page->second.glyphs) queue.borrowed.erase(page);
 }
 
+ReplicaPages replica_pages(KinokoStringLayout* source) {
+    // A copied queue needs one owner per page. External pages stay borrowed.
+    ReplicaPages pages;
+    for (auto& glyph : queue(source)) {
+        if (auto* atlas = atlas_of(glyph)) ++pages[atlas].glyphs;
+    }
+    for (const auto& [atlas, inherited] : storage(source)->borrowed) {
+        const auto page = pages.find(atlas);
+        if (page != pages.end()) page->second.owner = inherited.owner;
+    }
+    const auto count = kinoko_string_atlas_size(source);
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto page = pages.find(kinoko_string_atlas_at(source, i));
+        if (page != pages.end()) page->second.owner = kinoko::text::share_atlas(source, i);
+    }
+    return pages;
+}
 }
 
 extern "C" int32_t kinoko_string_push_back(KinokoStringLayout* object,const char* text) {
     if(!text) return 0;
     const kinoko::native::RecordView<Layout> layout(object);
-    StringView(layout.bytes(&Layout::pending)).append(text,static_cast<uint32_t>(std::strlen(text)));
-    return 1;
+    const StringView pending(layout.bytes(&Layout::pending));
+    return pending.append(text, static_cast<uint32_t>(std::strlen(text)));
 }
 extern "C" int32_t kinoko_string_mark_rebuild(KinokoStringLayout* object) {
     kinoko::native::RecordView<Layout>(object).set(&Layout::rebuild,uint8_t{1});
@@ -85,8 +106,8 @@ extern "C" int32_t kinoko_string_mark_rebuild(KinokoStringLayout* object) {
 }
 extern "C" int32_t kinoko_string_clear(KinokoStringLayout* object) {
     const kinoko::native::RecordView<Layout> layout(object);
-    StringView(layout.bytes(&Layout::text)).assign("",0);
-    StringView(layout.bytes(&Layout::pending)).assign("",0);
+    StringView(layout.bytes(&Layout::text)).clear();
+    StringView(layout.bytes(&Layout::pending)).clear();
     layout.set(&Layout::cursor_x,0);
     layout.set(&Layout::cursor_y,0);
     layout.set(&Layout::maximum_width,0);
@@ -110,10 +131,10 @@ extern "C" int32_t kinoko_string_pop(KinokoStringLayout* object,int32_t count,in
             // 4406AA subtracts one before the erase end iterator. Preserve the
             // original quirk: an ASCII pending character erases zero bytes.
             const uint32_t bytes=static_cast<uint32_t>(CharNextA(data)-data)-1;
-            pending.assign(pending,bytes,UINT32_MAX);
+            if (!pending.assign(pending, bytes, UINT32_MAX)) return 0;
         } else {
             const uint32_t bytes=static_cast<uint32_t>(data+size-CharPrevA(data,data+size));
-            pending.assign(pending,0,size-bytes);
+            if (!pending.assign(pending, 0, size - bytes)) return 0;
         }
         --count;
     }
@@ -121,39 +142,26 @@ extern "C" int32_t kinoko_string_pop(KinokoStringLayout* object,int32_t count,in
     return kinoko_string_prune_atlases(object);
 }
 extern "C" int32_t kinoko_string_replicate(KinokoStringLayout* object,KinokoStringLayout* source) {
-    if (!source) return 0;
+    if (!object || !source) return 0;
     if (source == object) return 1;
-    auto& in = queue(source);
-    // Keep one owner per distinct page, never one per glyph. Externally
-    // supplied records have no native owner and remain borrowed.
-    ReplicaPages pages;
-    for (auto& glyph : in) {
-        if (auto* atlas = atlas_of(glyph)) ++pages[atlas].glyphs;
-    }
-    for (const auto& [atlas, inherited] : storage(source)->borrowed) {
-        const auto page = pages.find(atlas);
-        if (page != pages.end()) page->second.owner = inherited.owner;
-    }
-    const auto count = kinoko_string_atlas_size(source);
-    for (uint32_t i = 0; i < count; ++i) {
-        const auto page = pages.find(kinoko_string_atlas_at(source, i));
-        if (page != pages.end()) page->second.owner = kinoko::text::share_atlas(source, i);
-    }
+    const auto& in = queue(source);
     auto& out = queue(object);
     const auto old_size = out.size();
-    // Finish fallible growth before releasing any of the old references.
     try {
+        // Both the page map and the deque can allocate. Keep the original
+        // references and sprites intact until all new storage is ready.
+        auto pages = replica_pages(source);
         while (out.size() < in.size()) out.emplace_back();
-    } catch (...) {
+        for (size_t i = 0; i < old_size; ++i) adjust_atlas_reference(atlas_of(out[i]), -1);
+        while (out.size() > in.size()) out.pop_back();
+        std::copy(in.begin(), in.end(), out.begin());
+        storage(object)->borrowed.swap(pages);
+        for (auto& glyph : out) adjust_atlas_reference(atlas_of(glyph), 1);
+        return 1;
+    } catch (const std::bad_alloc&) {
         while (out.size() > old_size) out.pop_back();
-        throw;
+        return 0;
     }
-    for (size_t i = 0; i < old_size; ++i) adjust_atlas_reference(atlas_of(out[i]), -1);
-    while (out.size() > in.size()) out.pop_back();
-    std::copy(in.begin(), in.end(), out.begin());
-    storage(object)->borrowed.swap(pages);
-    for (auto& glyph : out) adjust_atlas_reference(atlas_of(glyph), 1);
-    return 1;
 }
 
 // 442300 appends a default CSpriteEx value into the one-element block deque.

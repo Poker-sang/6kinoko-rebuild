@@ -34,36 +34,53 @@ void StringView::destroy() const noexcept {
     StringRecord empty{};empty.capacity=inline_capacity;
     std::memcpy(storage(),&empty,sizeof(empty));
 }
-void StringView::assign(const char* source,uint32_t size) const {
-    if(!*this || size>maximum_size) return;
+void StringView::clear() const noexcept {
+    if (auto* value = owner()) {
+        value->clear();
+        publish(value);
+    } else {
+        destroy();
+    }
+}
+bool StringView::assign(const char* source, uint32_t size) const noexcept {
+    if (!*this || size > maximum_size) return false;
     try {
         // Snapshot first: source may be any range in our current buffer,
         // including the old terminator, or our boundary's inline bytes.
-        std::string snapshot;
-        if(size) {if(source) snapshot.assign(source,size);else snapshot.resize(size);}
-        auto& value=ensure_owner();value.assign(snapshot);publish(&value);
-    } catch(...) {}
-}
-void StringView::assign(StringView source,uint32_t position,uint32_t size) const {
-    if(!*this || !source || position>source.length()) return;
-    assign(source.data()+position,(std::min)(source.length()-position,size));
-}
-void StringView::append(const char* source,uint32_t size) const {
-    if(!*this) return;
-    const auto from=reinterpret_cast<uintptr_t>(source),begin=reinterpret_cast<uintptr_t>(data());
-    if(source && from>=begin && from<begin+length()) {
-        size=(std::min)(size,length()-static_cast<uint32_t>(from-begin));
+        const auto snapshot = source ? std::string(source, size) : std::string(size, '\0');
+        auto& value = ensure_owner();
+        value.assign(snapshot);
+        publish(&value);
+        return true;
+    } catch (...) {
+        return false;
     }
-    if(size>maximum_size-length()) return;
-    try {
-        std::string snapshot;
-        if(size) {if(source) snapshot.assign(source,size);else snapshot.resize(size);}
-        auto& value=ensure_owner();value.append(snapshot);publish(&value);
-    } catch(...) {}
 }
-void StringView::append(StringView source,uint32_t position,uint32_t size) const {
-    if(!*this || !source || position>source.length()) return;
-    append(source.data()+position,(std::min)(source.length()-position,size));
+bool StringView::assign(StringView source, uint32_t position, uint32_t size) const noexcept {
+    if (!*this || !source || position > source.length()) return false;
+    return assign(source.data() + position, (std::min)(source.length() - position, size));
+}
+bool StringView::append(const char* source, uint32_t size) const noexcept {
+    if (!*this) return false;
+    const auto from = reinterpret_cast<uintptr_t>(source);
+    const auto begin = reinterpret_cast<uintptr_t>(data());
+    if (source && from >= begin && from - begin < length()) {
+        size = (std::min)(size, length() - static_cast<uint32_t>(from - begin));
+    }
+    if (size > maximum_size - length()) return false;
+    try {
+        const auto snapshot = source ? std::string(source, size) : std::string(size, '\0');
+        auto& value = ensure_owner();
+        value.append(snapshot);
+        publish(&value);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+bool StringView::append(StringView source, uint32_t position, uint32_t size) const noexcept {
+    if (!*this || !source || position > source.length()) return false;
+    return append(source.data() + position, (std::min)(source.length() - position, size));
 }
 bool StringView::reserve(uint32_t requested,bool shrink) const {
     if(!*this || requested==invalid_size) return false;
