@@ -2,6 +2,7 @@
 #include "kinoko/base_utilities.h"
 #include "kinoko/critical_section.h"
 #include <array>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -55,6 +56,15 @@ void paths() {
     }
     char directory[MAX_PATH]{};
     require(kinoko_path_split(nullptr, directory, nullptr) != 0, "invalid path status");
+    const auto prefix = "C:\\" + std::string(MAX_PATH - 5, 'd') + "\\";
+    require(kinoko_path_split(prefix.c_str(), directory, nullptr) == 0 && directory == prefix,
+        "drive and folder fit with one terminator");
+    require(kinoko_path_split((prefix + "\\").c_str(), directory, nullptr) == ERANGE && !*directory,
+        "combined drive and folder exceed output");
+    char file[MAX_PATH] = "previous";
+    const auto long_file = std::string(MAX_PATH - 4, 'n') + ".pat";
+    require(kinoko_path_split(long_file.c_str(), directory, file) == ERANGE && !*directory && !*file,
+        "combined name and extension exceed output");
 }
 void locks() {
     struct Storage { unsigned before; KinokoCriticalSection lock; unsigned after; } storage{0xa7a7a7a7, {}, 0xb8b8b8b8};

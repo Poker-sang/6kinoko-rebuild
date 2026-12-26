@@ -80,15 +80,17 @@ bool read_frame(const Reader &reader,KinokoActorManager *manager,KinokoAnimation
     return true;
 }
 int32_t load_texture(const char *directory,const char *name) {
-    char path[260]{};
+    char path[260];
     kinoko_trace_squirrel_name("actor:pat-texture",address(name));
-    if (strcpy_s(path,sizeof(path),directory)) return 0;
-    auto length=std::strlen(path);
-    if (length && path[length-1]!='/' && path[length-1]!='\\') {
-        if (length+1>=sizeof(path)) return 0;
-        path[length++]='\\';path[length]=0;
-    }
-    if (strcat_s(path,sizeof(path),name)) return 0;
+    auto length=std::strlen(directory);
+    if (length>=sizeof(path)) return 0;
+    const bool separator=length && directory[length-1]!='/' && directory[length-1]!='\\';
+    const auto name_length=std::strlen(name);
+    // An overlong path is a missing texture, not a CRT invalid parameter.
+    if (length+separator+name_length>=sizeof(path)) return 0;
+    std::memcpy(path,directory,length);
+    if (separator) path[length++]='\\';
+    std::memcpy(path+length,name,name_length+1);
     return kinoko_texture_acquire(path);
 }
 }

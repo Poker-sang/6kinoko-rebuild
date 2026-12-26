@@ -6,6 +6,7 @@
 #include "kinoko/integer_map.h"
 #include "kinoko/texture_store.h"
 #include "allocation_failure.hpp"
+#include <array>
 #include <cstdlib>
 #include <cmath>
 #include <cstring>
@@ -29,8 +30,8 @@ void zero(size_t count) { stream.bytes.insert(stream.bytes.end(),count,0); }
 void frame(int16_t duration,bool first) {
     put(uint32_t{0});put(int16_t{8});put(int16_t{16});put(int16_t{8});put(int16_t{4});
     put(int16_t{0});put(int16_t{0});put(duration);put(uint8_t{2});put(int16_t{0});
-    for (uint8_t c:{128,64,32,16}) put(c);
-    for (uint16_t v:{100,100,90,90,0}) put(v);
+    for (auto c:std::array<uint8_t,4>{128,64,32,16}) put(c);
+    for (auto v:std::array<uint16_t,5>{100,100,90,90,0}) put(v);
     zero(40);put(uint8_t{0});zero(8);put(uint8_t{1});
     for (int32_t v:(first?std::array<int32_t,4>{-2,-3,6,8}:std::array<int32_t,4>{0,0,99,99})) put(v);
     put(uint8_t{1});zero(16);put(uint8_t{1});zero(16);put(uint8_t{1});zero(16);
@@ -131,14 +132,27 @@ int main() {
     CHECK(manager.animations.count==4);
     fail_after_last_read=-1;
     ManagerPrefix fresh{};
+    auto* retry=reinterpret_cast<KinokoActorManager*>(&fresh);
     stream.bytes.clear();put(uint8_t{5});put(uint16_t{1});zero(128);put(uint32_t{0});
     fail_texture_append=true;
-    CHECK(!kinoko_pat_load(reinterpret_cast<KinokoActorManager*>(&fresh),"retry.pat","data"));
-    CHECK(releases==1 && kinoko_integer_vector_size(reinterpret_cast<KinokoIntegerVector*>(&fresh.textures))==0);
+    CHECK(!kinoko_pat_load(retry,"retry.pat","data"));
+    CHECK(releases==1 && kinoko_integer_vector_size(&fresh.textures)==0);
     fail_texture_append=false;
-    CHECK(kinoko_pat_load(reinterpret_cast<KinokoActorManager*>(&fresh),"retry.pat","data"));
-    CHECK(kinoko_integer_vector_size(reinterpret_cast<KinokoIntegerVector*>(&fresh.textures))==1 && releases==1);
-    kinoko_integer_vector_destroy(reinterpret_cast<KinokoIntegerVector*>(&fresh.textures));
+    CHECK(kinoko_pat_load(retry,"retry.pat","data"));
+    CHECK(kinoko_integer_vector_size(&fresh.textures)==1 && releases==1);
+    // A 259-byte path fits. The next full-width name would require 260
+    // bytes before the terminator and must keep its missing-texture slot.
+    const auto before=loads;
+    const auto directory=std::string(131,'d')+"/";
+    stream.bytes.clear();put(uint8_t{5});put(uint16_t{2});
+    stream.bytes.insert(stream.bytes.end(),127,'x');zero(1);
+    stream.bytes.insert(stream.bytes.end(),128,'y');put(uint32_t{0});
+    CHECK(kinoko_pat_load(retry,"retry.pat",directory.c_str()));
+    CHECK(loaded_path==directory+std::string(127,'x') && loads==before+1);
+    CHECK(kinoko_integer_vector_size(&fresh.textures)==3);
+    const auto* handles=kinoko_integer_vector_data(&fresh.textures);
+    CHECK(handles[1]==2 && handles[2]==0);
+    kinoko_integer_vector_destroy(&fresh.textures);
     kinoko_animation_lookup_clear(receiver);
     kinoko_clear_animation_list(&manager.animations);
     CHECK(manager.animations.count==0);

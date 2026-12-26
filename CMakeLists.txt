@@ -803,7 +803,7 @@ target_link_libraries(kinoko_native_control_contract PRIVATE kinoko_native_contr
 add_asset_free_test(native_control_contract kinoko_native_control_contract)
 set_tests_properties(native_control_contract PROPERTIES TIMEOUT 120)
 
-add_executable(kinoko_device_lifecycle_contract tests/device_lifecycle_contract.cpp
+add_executable(kinoko_device_lifecycle_contract tests/device_lifecycle_contract.cpp tests/allocation_failure.cpp
     src/reconstructed/device_runtime.cpp src/reconstructed/render_target.cpp src/reconstructed/texture_binding.cpp
     src/reconstructed/render_state.cpp src/reconstructed/renderer.cpp)
 target_include_directories(kinoko_device_lifecycle_contract PRIVATE include)

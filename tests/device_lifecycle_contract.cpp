@@ -4,20 +4,36 @@
 #include "kinoko/renderer.h"
 #include "kinoko/render_target.h"
 #include "kinoko/texture_store.h"
+#include "kinoko/act_resource_records_io.hpp"
+#include "kinoko/legacy_method_entries.h"
+#include "allocation_failure.hpp"
 #include <vector>
 #include <cstdio>
+static std::vector<int> calls;
+static IDirect3DTexture9* created_texture;
+static int32_t registered, released;
 extern "C" {
 KinokoGraphics kinoko_graphics{};
 KinokoRenderer kinoko_renderer{};
 KinokoCriticalSection kinoko_graphics_lock{};
 void kinoko_trace_i32(const char*,int32_t) {}
 KinokoTextureSlot kinoko_texture_slots[KINOKO_TEXTURE_CAPACITY]{};
-int32_t kinoko_texture_register(IDirect3DBaseTexture9*,uint32_t,uint32_t) { return 0; }
+int32_t kinoko_texture_register(IDirect3DBaseTexture9*,uint32_t,uint32_t) { return ++registered; }
+int32_t kinoko_texture_release(int32_t handle) { released=handle;return 1; }
+int32_t __fastcall kinoko_method_unload_resource_texture(KinokoActResource* resource,void*) {
+    auto& record=*reinterpret_cast<kinoko::act::TextureResourceRecord*>(resource);
+    calls.push_back(record.texture);
+    calls.push_back(record.borrows_texture);
+    record.texture=0;
+    return 1;
+}
 void kinoko_trace(const char*) {}
 void kinoko_trace_hresult(const char*,long) {}
-HRESULT WINAPI D3DXCreateTexture(IDirect3DDevice9*,UINT,UINT,UINT,DWORD,D3DFORMAT,D3DPOOL,IDirect3DTexture9**) { return E_FAIL; }
+HRESULT WINAPI D3DXCreateTexture(IDirect3DDevice9*,UINT,UINT,UINT,DWORD,D3DFORMAT,D3DPOOL,IDirect3DTexture9** out) {
+    *out=created_texture;
+    return created_texture ? S_OK : E_FAIL;
 }
-static std::vector<int> calls;
+}
 static HRESULT reset_result=S_OK;
 static HRESULT depth_result=S_OK;
 static IDirect3DSwapChain9 chain{};
@@ -86,6 +102,20 @@ int main() {
     CHECK((calls==std::vector<int>{6,7,8}));
     calls.clear();CHECK(kinoko_set_render_target(0)==E_FAIL);
     CHECK((calls==std::vector<int>{7}));
+    calls.clear();
+    created_texture=&target;
+    kinoko::act::TextureResourceRecord resource{};
+    resource.texture=17;resource.borrows_texture=1;
+    auto* receiver=reinterpret_cast<KinokoActResource*>(&resource);
+    CHECK(kinoko_method_create_render_target(receiver,nullptr,32,16)==1);
+    CHECK(resource.texture==1 && !resource.borrows_texture && resource.width==32 && resource.height==16);
+    CHECK(kinoko_method_create_render_target(receiver,nullptr,16,8)==1);
+    CHECK(resource.texture==2 && !released && (calls==std::vector<int>{17,1,1,0}));
+    // Insertion fails after registration. Retire both the unpublished handle
+    // and the previous target while preserving the method's success result.
+    kinoko::test::allocations_before_failure=0;
+    CHECK(kinoko_method_create_render_target(receiver,nullptr,8,4)==1);
+    CHECK(!resource.texture && released==3 && (calls==std::vector<int>{17,1,1,0,2,0}));
     kinoko_renderer.state={1,2,3,99,0x100,4,0x101,8,127,88};
     kinoko_renderer.present_pending=1;
     calls.clear();CHECK(kinoko_renderer_after_reset(&kinoko_renderer,nullptr)==23);

@@ -36,6 +36,10 @@ extern "C" int32_t kinoko_path_split(const char* path, char* directory, char* fi
     auto error = _splitpath_s(path, drive, sizeof(drive), folder, sizeof(folder),
         file ? name : nullptr, file ? sizeof(name) : 0,
         file ? extension : nullptr, file ? sizeof(extension) : 0);
+    // _splitpath_s bounds each component separately. Check their combined
+    // length before concatenation can invoke the CRT invalid parameter handler.
+    if (!error && (std::strlen(drive) + std::strlen(folder) >= MAX_PATH ||
+        (file && std::strlen(name) + std::strlen(extension) >= MAX_PATH))) error = ERANGE;
     if (error) { directory[0] = 0; if (file) file[0] = 0; return error; }
     if (file) {
         error = strcpy_s(file, MAX_PATH, name);
