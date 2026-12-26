@@ -15,11 +15,16 @@ struct Texture {
     unsigned references;
 };
 static unsigned loads, releases, unbinds, binds;
-static IDirect3DBaseTexture9 *bound_textures[8];
+static int32_t retiring, during_unbind, during_release;
+static IDirect3DBaseTexture9 *bound_textures[KINOKO_TEXTURE_STAGE_COUNT];
 static IDirect3DBaseTexture9 *&bound_texture = bound_textures[0];
 static ULONG WINAPI release_texture(IDirect3DBaseTexture9 *raw) {
     auto *texture = reinterpret_cast<Texture *>(raw);
     const auto references = --texture->references;
+    if (retiring && kinoko_texture_slots[retiring].texture == raw) {
+        if (!references) during_release = kinoko_texture_acquire("cached.cv2");
+        else if (!during_unbind) during_unbind = kinoko_texture_acquire("nested.cv2");
+    }
     if (!references) { ++releases; delete texture; }
     return references;
 }
@@ -110,7 +115,19 @@ int main() {
     CHECK(kinoko_texture_bind_stage(0,cached) == S_OK);
     CHECK(kinoko_texture_bind_stage(7,cached) == S_OK);
     CHECK(kinoko_texture_bind_stage(0,cached) == cached && binds==before_binds+2);
+    // Both a device reference and the final store reference can release
+    // through external COM code. Neither may reuse the retiring slot.
+    retiring = cached;
     CHECK(kinoko_texture_release(cached)==1 && !bound_textures[0] && !bound_textures[7]);
+    retiring = 0;
+    CHECK(!kinoko_texture_slots[cached].texture);
+    CHECK(during_unbind && during_unbind != cached && kinoko_texture_slots[during_unbind].texture);
+    CHECK(during_release && during_release != cached && kinoko_texture_slots[during_release].texture);
+    const auto alias = kinoko_texture_acquire("CACHED.CV2");
+    CHECK(alias == during_release && alias != during_unbind);
+    CHECK(kinoko_texture_release(alias) && kinoko_texture_slots[during_release].texture);
+    CHECK(kinoko_texture_release(during_release));
+    CHECK(kinoko_texture_release(during_unbind));
     const auto reused = kinoko_texture_acquire("cached.cv2");
     CHECK(reused==cached);
     before_binds=binds;

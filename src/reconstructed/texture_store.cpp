@@ -38,7 +38,9 @@ extern "C" int32_t kinoko_texture_register(
     IDirect3DBaseTexture9 *texture, uint32_t width, uint32_t height) {
     if (!texture) return 0;
     for (int32_t handle = 1; handle < KINOKO_TEXTURE_CAPACITY; ++handle) {
-        if (owners[handle].references) continue;
+        // Device unbinding and the final COM Release can reenter registration
+        // after the last owner is gone but before its slot has been cleared.
+        if (owners[handle].references || kinoko_texture_slots[handle].texture) continue;
         owners[handle].references = 1;
         kinoko_texture_slots[handle] = {texture, width, height};
         return handle;
@@ -90,7 +92,7 @@ extern "C" int32_t kinoko_texture_release(int32_t handle) {
     auto *device = kinoko_graphics.device;
     // 405D60 unbinds a final reference from all eight texture stages first.
     if (device) {
-        for (DWORD stage = 0; stage < 8; ++stage) {
+        for (DWORD stage = 0; stage < KINOKO_TEXTURE_STAGE_COUNT; ++stage) {
             IDirect3DBaseTexture9 *value = nullptr;
             if (SUCCEEDED(device->GetTexture(stage, &value)) && value) {
                 // GetTexture returns a new reference, not a borrowed pointer.
