@@ -23,6 +23,8 @@ KinokoArchiveReader* __fastcall destroy(KinokoArchiveReader* reader, void*, uint
     return reader;
 }
 int32_t open_file(KinokoArchiveReader* reader, const char* path, bool write) {
+    // Virtual Open can reuse a live stream, including an exclusive writer.
+    if (valid(reader)) CloseHandle(reader->handle);
     // 407270 uses FILE_READ_DATA (1), not GENERIC_READ. Writer creates/truncates.
     reader->handle = CreateFileA(path, write ? GENERIC_WRITE : FILE_READ_DATA,
         write ? 0 : FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,

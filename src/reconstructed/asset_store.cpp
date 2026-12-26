@@ -14,7 +14,8 @@ bool AssetStore::mount(const std::filesystem::path& path, std::string& error) {
     for (std::size_t i = 0; i < mounted.entries().size(); ++i) {
         locations_[mounted.entries()[i].path] = {archives_.size() - 1, i};
     }
-    mounted_paths_.push_back(path.string());
+    // The input may refer to an earlier summary invalidated by push_back.
+    mounted_paths_.push_back(mounted.summary().path.string());
     return true;
 }
 

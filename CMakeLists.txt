@@ -886,11 +886,11 @@ set_tests_properties(actor_lifecycle_contract PROPERTIES TIMEOUT 120)
 
 
 # Compile-only handoff: execution remains user-controlled.
-add_executable(kinoko_file_archive_contract tests/file_archive_contract.cpp
+add_executable(kinoko_file_archive_contract tests/file_archive_contract.cpp tests/allocation_failure.cpp
     src/reconstructed/file_io.cpp src/reconstructed/archive_store.cpp
     src/reconstructed/archive_random.cpp)
 target_include_directories(kinoko_file_archive_contract PRIVATE include)
-target_link_libraries(kinoko_file_archive_contract PRIVATE kinoko_zlib user32)
+target_link_libraries(kinoko_file_archive_contract PRIVATE kinoko_core kinoko_zlib user32)
 add_asset_free_test(file_archive_contract kinoko_file_archive_contract)
 
 add_executable(kinoko_map_loading_contract tests/map_loading_contract.cpp

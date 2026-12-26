@@ -6,6 +6,7 @@
 #include <zlib.h>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <list>
 #include <map>
 #include <string>
@@ -59,12 +60,14 @@ void insert(const char *path,uint32_t archive,uint32_t offset,uint32_t size) {
     chain.push_back(Entry{path,archive,offset,size});
 }
 }
-extern "C" int32_t kinoko_archive_insert(const char *path,uint32_t archive,uint32_t offset,uint32_t size) {
+extern "C" int32_t kinoko_archive_insert(const char *path,uint32_t archive,uint32_t offset,uint32_t size) try {
     if(!path) return 0;
-    insert(path,static_cast<uint32_t>(archive),static_cast<uint32_t>(offset),static_cast<uint32_t>(size));
+    insert(path,archive,offset,size);
     return 1;
+} catch (const std::exception&) {
+    return 0;
 }
-extern "C" int32_t kinoko_archive_mount(const char *path) {
+extern "C" int32_t kinoko_archive_mount(const char *path) try {
     if(!path) return 0;
     File file(path);if(!file.valid()) return 0;
     // 410500 publishes the archive path before reading its header or index.
@@ -93,8 +96,11 @@ extern "C" int32_t kinoko_archive_mount(const char *path) {
         insert(name.c_str(),archive,entry.offset,entry.size);
     }
     return 1;
+} catch (const std::exception&) {
+    // Allocation and length failures keep the same published prefix as a short index.
+    return 0;
 }
-extern "C" HANDLE kinoko_archive_open_entry(const char *path,uint32_t *offset,uint32_t *size) {
+extern "C" HANDLE kinoko_archive_open_entry(const char *path,uint32_t *offset,uint32_t *size) try {
     if(!path || !offset || !size) return 0;
     *offset=*size=0;
     const auto normalized=kinoko::compat::runtime_archive_lookup_path(path);
@@ -117,6 +123,9 @@ extern "C" HANDLE kinoko_archive_open_entry(const char *path,uint32_t *offset,ui
         return file.detach();
     }
     return 0;
+} catch (const std::exception&) {
+    // A failed path allocation must let reader_open dispose its pending reader.
+    return nullptr;
 }
 
 extern "C" void kinoko_archive_initialize(void) {
