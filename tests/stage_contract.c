@@ -1579,8 +1579,8 @@ static int test_stone_block(int32_t manager, int32_t vm, int32_t *root) {
 
 static int margin_calls;
 static int32_t margin_args[4];
-static int32_t capture_bgm_margin(int32_t path, int32_t a, int32_t b, int32_t c, int32_t d) {
-    if (strcmp((const char *)(intptr_t)path, "data/bgm/st1.ogg") != 0) return 0;
+static int32_t capture_bgm_margin(const char* path, int32_t a, int32_t b, int32_t c, int32_t d) {
+    if (strcmp(path, "data/bgm/st1.ogg") != 0) return 0;
     ++margin_calls;
     margin_args[0]=a; margin_args[1]=b; margin_args[2]=c; margin_args[3]=d;
     return 0;
@@ -2035,6 +2035,12 @@ static int test_branch_motion(int32_t manager) {
     return 0;
 }
 
+/* This fixture registers only a subset of the global methods. Match the
+   VM's erased callback signatures just as the production registration does. */
+static int32_t clear_actors_command(void) { kinoko_script_clear_actors(); return 0; }
+static void create_layer_command(const char* name) { kinoko_script_create_render_layer(name); }
+static void create_collision_command(const char* name) { kinoko_script_create_collision(name); }
+
 static int test_map_transition(int32_t vm, int32_t *root) {
     const char *paths[]={"data/map/w1-c01a.act","data/map/w1-c01a.act","data/map/w1-c01b.act","data/map/w1-c01a.act"};
     int32_t map_state=PTR(g_kinoko_map_manager_state);
@@ -2053,8 +2059,8 @@ static int test_map_transition(int32_t vm, int32_t *root) {
     }
     kinoko_host_initialize_camera();
     CHECK(execute_asset(vm,root+2,"data/script/camera.cv4"));
-    int32_t targets[]={PTR(kinoko_script_load_map),PTR(kinoko_script_clear_actors),PTR(kinoko_script_clear_collision),
-        PTR(kinoko_script_clear_render_layers),PTR(kinoko_script_create_render_layer),PTR(kinoko_script_create_collision),PTR(kinoko_script_create_map_actors)};
+    int32_t targets[]={PTR(kinoko_script_load_map),PTR(clear_actors_command),PTR(kinoko_script_clear_collision),
+        PTR(kinoko_script_clear_render_layers),PTR(create_layer_command),PTR(create_collision_command),PTR(kinoko_script_create_map_actors)};
     int32_t adapters[]={PTR(kinoko_native_string_bool_result_entry),PTR(kinoko_native_void_entry),PTR(kinoko_native_void_entry),
         PTR(kinoko_native_void_entry),PTR(kinoko_native_string_entry),PTR(kinoko_native_string_entry),PTR(kinoko_native_string_object_callback)};
     const char *names[]={"LoadMap","ClearActor","ClearCollision","ClearRenderLayer", "CreateRenderLayer",
@@ -4305,6 +4311,7 @@ static int test_script_registrations(int32_t vm, int32_t *root) {
             sq_settop(kinoko_vm(vm), top);
         }
         CHECK(execute_source(vm, root + 2,
+            "if (dprint(\"diagnostic\") != null) throw \"dprint return ABI\";\n"
             "Sleep(0); if(typeof timeGetTime()!=\"integer\") throw \"native return ABI\";"));
     }
     int32_t input[384] = {0};

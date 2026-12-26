@@ -11,7 +11,19 @@ using namespace kinoko::script::binding;
 template<class Function> void* entry(Function function) {
     return reinterpret_cast<void*>(function);
 }
-// Original 473010 order; targets retain their existing recovered ABI adapters.
+
+// The VM discards these results, but each erased target must still match the
+// signature used by kinoko_native_void_entry or kinoko_native_string_entry.
+int32_t clear_actors() {
+    kinoko_script_clear_actors();
+    return 0;
+}
+template<auto Function> void string_command(const char* argument) {
+    Function(argument);
+}
+void dprint(const char*) { kinoko_script_dprint_noop(); }
+
+// Original 473010 registration order.
 const NativeMethod methods[] = {
     {"PostQuitMessage", kinoko_host_close_window, kinoko_native_void_entry},
     {"ReadCSV", kinoko_script_read_csv, kinoko_native_string_object_result_entry},
@@ -22,19 +34,19 @@ const NativeMethod methods[] = {
     {"LoadAnimationData", kinoko_script_load_animation, kinoko_native_string_bool_result_entry},
     {"CreateActor", kinoko_script_create_actor, kinoko_script_create_actor_entry},
     {"CreateActorFromMap", kinoko_script_create_map_actors, kinoko_native_string_object_callback},
-    {"ClearActor", kinoko_script_clear_actors, kinoko_native_void_entry},
+    {"ClearActor", clear_actors, kinoko_native_void_entry},
     {"MoveActor", kinoko_script_move_actors, kinoko_native_two_floats_entry},
     {"ClearCollision", kinoko_script_clear_collision, kinoko_native_void_entry},
-    {"CreateCollision", kinoko_script_create_collision, kinoko_native_string_entry},
+    {"CreateCollision", string_command<kinoko_script_create_collision>, kinoko_native_string_entry},
     {"CreateEvent", kinoko_script_create_event, kinoko_native_create_event_callback},
     {"ClearRenderLayer", kinoko_script_clear_render_layers, kinoko_native_void_entry},
-    {"CreateRenderLayer", kinoko_script_create_render_layer, kinoko_native_string_entry},
+    {"CreateRenderLayer", string_command<kinoko_script_create_render_layer>, kinoko_native_string_entry},
     {"LoadAct", kinoko_script_load_act, kinoko_native_string_bool_result_entry},
     {"LoadMap", kinoko_script_load_map, kinoko_native_string_bool_result_entry},
-    {"LoadSE", kinoko_audio_load_sound_table, kinoko_native_string_entry},
+    {"LoadSE", string_command<kinoko_audio_load_sound_table>, kinoko_native_string_entry},
     {"ReleaseMap", kinoko_script_release_map, kinoko_native_void_entry},
-    {"MessageBox", kinoko_host_show_message, kinoko_native_string_entry},
-    {"dprint", kinoko_script_dprint_noop, kinoko_native_string_entry},
+    {"MessageBox", string_command<kinoko_host_show_message>, kinoko_native_string_entry},
+    {"dprint", dprint, kinoko_native_string_entry},
     {"Sleep", kinoko_host_sleep, kinoko_native_integer_entry},
     {"timeGetTime", kinoko_host_milliseconds, kinoko_native_integer_result_entry},
     {"PlaySE", kinoko_audio_play_sound, kinoko_native_integer_entry},

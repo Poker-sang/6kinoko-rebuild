@@ -1,4 +1,5 @@
 #include "kinoko/squirrel_native_calls.h"
+#include "kinoko/audio_runtime.h"
 #include "kinoko/csv_bridge.h"
 #include "kinoko/game_script_api.h"
 #include "kinoko/savedata.h"
@@ -79,9 +80,13 @@ static_assert(std::is_same_v<decltype(&pair_name), decltype(&kinoko_script_creat
 static_assert(std::is_same_v<decltype(&one_name), decltype(&kinoko_script_create_map_actors)>);
 int32_t __cdecl constant() { ++native_calls; return -971; }
 void __cdecl optional_name(const char* name) { require(std::string(name) == "optional", "optional string"); ++native_calls; }
-void __cdecl optional_two(int32_t a, int32_t b) { require(a == -5 && b == 13, "optional two integer order"); ++native_calls; }
-int32_t __cdecl bool_name(int32_t text) {
-    require(std::string(pointer<char>(text)) == "loaded", "single string callback value");
+int32_t __cdecl optional_two(int32_t a, int32_t b) {
+    require(a == -5 && b == 13, "optional two integer order");
+    ++native_calls;
+    return 1;
+}
+int32_t __cdecl bool_name(const char* text) {
+    require(std::string(text) == "loaded", "single string callback value");
     ++native_calls; return 0x100;
 }
 int32_t __cdecl string_object(const char* text, const void* vtable, int32_t type, int32_t data) {
@@ -92,14 +97,20 @@ int32_t __cdecl string_object(const char* text, const void* vtable, int32_t type
 static_assert(std::is_same_v<decltype(&string_object), decltype(&kinoko_script_read_csv)>);
 static_assert(std::is_same_v<decltype(&string_object), decltype(&kinoko_savedata_load_file_entry)>);
 static_assert(std::is_same_v<decltype(&string_object), decltype(&kinoko_savedata_save_file_entry)>);
-void __cdecl play_four(int32_t text, int32_t a, int32_t b, int32_t truth) {
-    require(std::string(pointer<char>(text)) == "bgm" && a == 2 && b == 3 && truth == 1, "four argument callback");
+int32_t __cdecl play_four(const char* text, int32_t a, int32_t b, int32_t truth) {
+    require(std::string(text) == "bgm" && a == 2 && b == 3 && truth == 1, "four argument callback");
     ++native_calls;
+    return 1;
 }
-void __cdecl play_five(int32_t text, int32_t a, int32_t b, int32_t c, int32_t truth) {
-    require(std::string(pointer<char>(text)) == "se" && a == 4 && b == 5 && c == 6 && truth == 0, "five argument callback");
+int32_t __cdecl play_five(const char* text, int32_t a, int32_t b, int32_t c, int32_t truth) {
+    require(std::string(text) == "se" && a == 4 && b == 5 && c == 6 && truth == 0, "five argument callback");
     ++native_calls;
+    return 1;
 }
+static_assert(std::is_same_v<decltype(&bool_name), decltype(&kinoko_script_load_map)>);
+static_assert(std::is_same_v<decltype(&play_four), decltype(&kinoko_audio_play_bgm)>);
+static_assert(std::is_same_v<decltype(&play_five), decltype(&kinoko_audio_play_bgm_margin)>);
+static_assert(std::is_same_v<decltype(&optional_two), decltype(&kinoko_audio_fade_bgm)>);
 int32_t __cdecl integer_callback(int32_t value) { require(value == -44, "integer callback"); ++native_calls; return 0; }
 int32_t __cdecl float_callback(float a, float b) { require(a == 1.5f && b == -2.25f, "float callback"); ++native_calls; return 0; }
 
@@ -238,7 +249,7 @@ void migrated_adapters(HSQUIRRELVM vm) {
 
     sq_settop(vm, base); sq_pushstring(vm, "loaded", -1);
     const auto before = native_calls;
-    require(kinoko_native_string_bool_entry((void*)(uintptr_t)((void*)(uintptr_t)(address(reinterpret_cast<void*>(bool_name)))), (struct SQVM*)(uintptr_t)((struct SQVM*)(uintptr_t)(address(vm))), base + 1) == 1,
+    require(kinoko_native_string_bool_entry(reinterpret_cast<void*>(bool_name), vm, base + 1) == 1,
         "single string adapter return count");
     SQBool boolean = SQTrue; require(SQ_SUCCEEDED(sq_getbool(vm, -1, &boolean)) && boolean == SQFalse,
         "single string adapter preserves low-byte BOOL conversion");
@@ -262,11 +273,11 @@ void migrated_adapters(HSQUIRRELVM vm) {
     require(consumed == consumed_before + 1 && released == released_before + 2, "null callback transfers no handle");
 
     sq_pushstring(vm, "bgm", -1); sq_pushinteger(vm, 2); sq_pushinteger(vm, 3); sq_pushstring(vm, "truthy", -1);
-    require(kinoko_native_string_two_integer_truth_entry((void*)(uintptr_t)((void*)(uintptr_t)(address(reinterpret_cast<void*>(play_four)))), (struct SQVM*)(uintptr_t)((struct SQVM*)(uintptr_t)(address(vm))), base + 1) == 0,
+    require(kinoko_native_string_two_integer_truth_entry(reinterpret_cast<void*>(play_four), vm, base + 1) == 0,
         "four argument source adapter");
     sq_settop(vm, base); sq_pushstring(vm, "se", -1); sq_pushinteger(vm, 4); sq_pushinteger(vm, 5);
     sq_pushinteger(vm, 6); sq_pushnull(vm);
-    require(kinoko_native_string_three_integer_truth_entry((void*)(uintptr_t)((void*)(uintptr_t)(address(reinterpret_cast<void*>(play_five)))), (struct SQVM*)(uintptr_t)((struct SQVM*)(uintptr_t)(address(vm))), base + 1) == 0,
+    require(kinoko_native_string_three_integer_truth_entry(reinterpret_cast<void*>(play_five), vm, base + 1) == 0,
         "five argument source adapter");
 
     sq_settop(vm, base); captured_closure(vm, kinoko_native_integer_entry, address(reinterpret_cast<void*>(integer_callback)));
@@ -304,8 +315,9 @@ void invalid_and_optional(HSQUIRRELVM vm) {
     require(kinoko_native_string_only_callback_entry((void*)(uintptr_t)((void*)(uintptr_t)(0)), (struct SQVM*)(uintptr_t)((struct SQVM*)(uintptr_t)(address(vm))), 1)==0,"optional null string callback");
     require(kinoko_native_string_only_callback_entry((void*)(uintptr_t)((void*)(uintptr_t)(address(reinterpret_cast<void*>(optional_name)))), (struct SQVM*)(uintptr_t)((struct SQVM*)(uintptr_t)(address(vm))), 1)==0,"optional string callback");
     sq_settop(vm,base); sq_pushinteger(vm,-5); sq_pushinteger(vm,13);
-    require(kinoko_native_two_integer_callback_entry((void*)(uintptr_t)((void*)(uintptr_t)(0)), (struct SQVM*)(uintptr_t)((struct SQVM*)(uintptr_t)(address(vm))), 1)==0,"optional null pair callback");
-    require(kinoko_native_two_integer_callback_entry((void*)(uintptr_t)((void*)(uintptr_t)(address(reinterpret_cast<void*>(optional_two)))), (struct SQVM*)(uintptr_t)((struct SQVM*)(uintptr_t)(address(vm))), 1)==0,"optional two integers callback");
+    require(kinoko_native_two_integer_callback_entry(nullptr, vm, 1) == 0, "optional null pair callback");
+    require(kinoko_native_two_integer_callback_entry(reinterpret_cast<void*>(optional_two), vm, 1) == 0,
+        "optional two integers callback");
     sq_settop(vm,base);
     register_root(vm,"constant",kinoko_native_integer_result_entry,address(reinterpret_cast<void*>(constant)));
     register_root(vm,"none",kinoko_native_integer_result_entry,0);
