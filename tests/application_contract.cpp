@@ -12,11 +12,18 @@
 #include "allocation_failure.hpp"
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <new>
 #include <vector>
 
 namespace {
 std::vector<int> device_calls;
+enum StartupStep {
+    ReleaseIme = 6, ReleaseAudio, ReleaseInput, StartGraphics, StartRenderer,
+    StartManager, CloseDuringStart, StartTransition, CreateScene, StopManager, StopTransition,
+    ReleaseSurfaces, RemoveListener, ReleaseGraphics
+};
+StartupStep fail_at = CreateScene;
 int input_result=1, keyboard_result=1, controllers_result=1, mouse_result=1, audio_result=1;
 bool window_alive_at_release = false;
 int ime_messages = 0;
@@ -27,8 +34,8 @@ KinokoCriticalSection kinoko_graphics_lock{};
 KinokoGraphics kinoko_graphics{};
 int32_t kinoko_ime_context_slot = 0;
 char kinoko_packed_assets = 0;
-// Isolated host/device ports. No game startup, timer or device is invoked by
-// this contract; only the callback/state functions below are under examination.
+// The Win32 message queue, COM scope and timer period are real. Host, frame
+// timer and device ports are isolated, so no game assets or hardware are used.
 void kinoko_trace(const char*) {}
 int32_t kinoko_application_initialize_host() { return 1; }
 void kinoko_application_open_archives() {}
@@ -37,21 +44,30 @@ const char* kinoko_application_title() { return "fixture"; }
 const char* kinoko_application_error() { return "fixture"; }
 void kinoko_seed_random(uint32_t) {}
 int32_t kinoko_audio_initialize_device(HWND, int32_t) { device_calls.push_back(5); return audio_result; }
-int32_t kinoko_audio_shutdown_device() { device_calls.push_back(7); return 0; }
-int32_t kinoko_graphics_create(HWND, int32_t, int32_t) { return 0; }
-int32_t kinoko_graphics_release() { return 0; }
+int32_t kinoko_audio_shutdown_device() { device_calls.push_back(ReleaseAudio); return 0; }
+int32_t kinoko_graphics_create(HWND, int32_t, int32_t) {
+    device_calls.push_back(StartGraphics);
+    return fail_at != StartGraphics;
+}
+int32_t kinoko_graphics_release() { device_calls.push_back(ReleaseGraphics); return 0; }
 int32_t kinoko_graphics_toggle_window() { return 0; }
 HRESULT kinoko_graphics_poll() { return S_OK; }
 int32_t kinoko_graphics_present() { return 0; }
-int32_t kinoko_renderer_initialize() { return 0; }
-int32_t __fastcall kinoko_renderer_before_reset(KinokoRenderer*, void*) { return 0; }
-void kinoko_remove_device_listener(KinokoDeviceListener*) {}
+int32_t kinoko_renderer_initialize() {
+    device_calls.push_back(StartRenderer);
+    return fail_at != StartRenderer;
+}
+int32_t __fastcall kinoko_renderer_before_reset(KinokoRenderer*, void*) {
+    device_calls.push_back(ReleaseSurfaces);
+    return 0;
+}
+void kinoko_remove_device_listener(KinokoDeviceListener*) { device_calls.push_back(RemoveListener); }
 int32_t kinoko_ime_dispatch(int32_t, uint32_t, uint32_t, int32_t) { ++ime_messages; return 0; }
 unsigned long kinoko_run_game_math(unsigned long (__stdcall *)(void*), void*) noexcept(false) { return 0; }
 int32_t kinoko_process_initialize(HINSTANCE, HWND) { return 0; }
 void kinoko_process_release_window(HWND) {}
 int32_t kinoko_input_initialize(HWND, HINSTANCE) { device_calls.push_back(1); return input_result; }
-int32_t kinoko_input_shutdown() { device_calls.push_back(8); return 0; }
+int32_t kinoko_input_shutdown() { device_calls.push_back(ReleaseInput); return 0; }
 int32_t kinoko_input_open_keyboard() { device_calls.push_back(2); return keyboard_result; }
 int32_t kinoko_input_open_controllers() { device_calls.push_back(3); return controllers_result; }
 int32_t kinoko_input_open_mouse() { device_calls.push_back(4); return mouse_result; }
@@ -59,7 +75,7 @@ int32_t kinoko_input_poll() { return 0; }
 int32_t kinoko_ime_initialize() { return 0; }
 void kinoko_ime_release(HWND window) {
     window_alive_at_release = IsWindow(window) != FALSE;
-    device_calls.push_back(6);
+    device_calls.push_back(ReleaseIme);
 }
 HANDLE kinoko_frame_timer_register() { return nullptr; }
 void kinoko_frame_timer_wait(HANDLE) {}
@@ -70,6 +86,14 @@ using namespace kinoko::application;
 std::vector<int> calls;
 int32_t next_scene = 7;
 LONG attempted_scene = 0;
+int32_t __fastcall manager_start(Manager*, void*) {
+    device_calls.push_back(StartManager);
+    if (fail_at == CloseDuringStart) dispatch_message(state.config.window, WM_CLOSE, 0, 0);
+    return fail_at != StartManager;
+}
+int32_t __fastcall manager_stop(Manager*, void*) { device_calls.push_back(StopManager); return 0; }
+int32_t __fastcall transition_start(Transition*, void*) { device_calls.push_back(StartTransition); return 1; }
+int32_t __fastcall transition_stop(Transition*, void*) { device_calls.push_back(StopTransition); return 0; }
 Scene* __fastcall failed_scene(Manager*, void*, int32_t id) {
     InterlockedExchange(&attempted_scene, id);
     if (id == 12) throw std::bad_alloc();
@@ -127,6 +151,13 @@ int main() {
         std::vector<int> expected;
         for(int i=1;i<=last;++i) expected.push_back(i);
         CHECK(device_calls==expected && state.input_initialized==(failure!=1));
+        CHECK(state.audio_initialized == (failure == 4));
+        if (failure == 4) expected.push_back(ReleaseAudio);
+        if (failure != 1) expected.push_back(ReleaseInput);
+        kinoko_application_shutdown();
+        CHECK(device_calls == expected && !state.input_initialized && !state.audio_initialized);
+        kinoko_application_shutdown();
+        CHECK(device_calls == expected);
     }
     input_result=0x100; device_calls.clear(); state.input_initialized=false;
     CHECK(!initialize_input_audio(devices) && device_calls==std::vector<int>{1});
@@ -134,14 +165,60 @@ int main() {
     CHECK(initialize_input_audio(devices) && device_calls.empty());
     devices.audio=1; audio_result=1;
     CHECK(initialize_input_audio(devices) && device_calls==std::vector<int>{5});
-    state.input_initialized=false;
+    kinoko_application_shutdown();
+    CHECK((device_calls == std::vector<int>{5, ReleaseAudio}));
     ManagerMethods manager_methods{};
+    manager_methods.initialize = method<decltype(manager_methods.initialize)>(manager_start);
+    manager_methods.shutdown = method<decltype(manager_methods.shutdown)>(manager_stop);
     manager_methods.update = method<decltype(manager_methods.update)>(manager_update);
     manager_methods.draw = method<decltype(manager_methods.draw)>(manager_draw);
     manager_methods.create_scene = method<decltype(manager_methods.create_scene)>(failed_scene);
     TransitionMethods transition_methods{};
+    transition_methods.initialize = method<decltype(transition_methods.initialize)>(transition_start);
+    transition_methods.shutdown = method<decltype(transition_methods.shutdown)>(transition_stop);
     transition_methods.update = method<decltype(transition_methods.update)>(transition_update);
     transition_methods.draw = method<decltype(transition_methods.draw)>(transition_draw);
+    // Initialization takes ownership even when a device fails before the
+    // manager starts. A partially initialized manager still needs shutdown.
+    struct StartupCase {
+        StartupStep stop;
+        std::vector<int> expected;
+    };
+    const StartupCase cases[] = {
+        {StartGraphics, {StartGraphics}},
+        {StartRenderer, {StartGraphics, StartRenderer, ReleaseGraphics}},
+        {StartManager, {StartGraphics, StartRenderer, StartManager, StopManager,
+            ReleaseAudio, ReleaseSurfaces, RemoveListener, ReleaseGraphics}},
+        {CloseDuringStart, {StartGraphics, StartRenderer, StartManager, StopManager,
+            ReleaseAudio, ReleaseSurfaces, RemoveListener, ReleaseGraphics}},
+        {CreateScene, {StartGraphics, StartRenderer, StartManager, StartTransition,
+            StopManager, StopTransition, ReleaseAudio, ReleaseSurfaces, RemoveListener, ReleaseGraphics}}
+    };
+    for (const auto& scenario : cases) {
+        fail_at = scenario.stop;
+        Configuration startup;
+        startup.window = HWND_MESSAGE;
+        startup.input = startup.audio = startup.show_cursor = 0;
+        startup.initial_scene = 11;
+        startup.manager = static_cast<Manager*>(std::malloc(sizeof(Manager)));
+        startup.transition = static_cast<Transition*>(std::malloc(sizeof(Transition)));
+        CHECK(startup.manager && startup.transition);
+        startup.manager->methods = &manager_methods;
+        startup.transition->methods = &transition_methods;
+        device_calls.clear();
+        InterlockedExchange(&state.running, 1);
+        CHECK(initialize(startup) == (scenario.stop == CloseDuringStart));
+        if (scenario.stop == CloseDuringStart) CHECK(!state.is_running());
+        CHECK(state.com_initialized && state.cursor_hidden && !state.game_thread && !state.pending_scene);
+        kinoko_application_shutdown();
+        CHECK(!state.config.manager && !state.config.transition && !state.manager_started && !state.transition_started);
+        CHECK(!state.com_initialized && !state.timer_period && !state.cursor_hidden);
+        CHECK(!state.graphics_initialized && !state.renderer_initialized);
+        CHECK(device_calls == scenario.expected);
+        kinoko_application_shutdown();
+        CHECK(device_calls == scenario.expected);
+    }
+    CHECK(attempted_scene == 11);
     SceneMethods scene_methods{};
     scene_methods.update = method<decltype(scene_methods.update)>(scene_update);
     scene_methods.draw = method<decltype(scene_methods.draw)>(scene_draw);
@@ -207,7 +284,7 @@ int main() {
     CHECK(window);
     state.config.window = window;
     state.config.ime = 1;
-    state.ime_initialized = state.input_initialized = true;
+    state.ime_initialized = state.input_initialized = state.audio_initialized = true;
     InterlockedExchange(&state.running, 1);
     InterlockedExchange(&state.worker_failed, 0);
     CHECK(SendMessageA(window, WM_CLOSE, 0, 0) == 0);
@@ -226,8 +303,11 @@ int main() {
     CHECK(close_delivered && !state.worker_failed && !state.game_thread);
     CHECK(workers_woken == 2 && !state.retire_thread && !state.display_thread);
     CHECK(!state.retire_event && !state.display_event);
-    CHECK(window_alive_at_release && (device_calls == std::vector<int>{6, 7, 8}));
-    CHECK(!state.input_initialized && !state.ime_initialized);
+    const std::vector<int> releases{ReleaseIme, ReleaseAudio, ReleaseInput};
+    CHECK(window_alive_at_release && device_calls == releases);
+    CHECK(!state.input_initialized && !state.ime_initialized && !state.audio_initialized);
+    kinoko_application_shutdown();
+    CHECK(device_calls == releases && workers_woken == 2);
     MSG message{};
     CHECK(PeekMessageA(&message, window, WM_APP, WM_APP, PM_REMOVE) && message.message == WM_APP);
     const int before_destroy = ime_messages;

@@ -155,6 +155,8 @@ DWORD WINAPI retire_worker(void*) {
     }
     return 0;
 }
+} // namespace
+
 bool initialize(const Configuration& configuration) {
     state.config = configuration;
     kinoko_application_set_archive_mode(configuration.archives != 0);
@@ -172,9 +174,18 @@ bool initialize(const Configuration& configuration) {
     if (!initialize_input_audio(configuration)) return false;
     if (configuration.ime) { kinoko_ime_initialize(); state.ime_initialized = true; }
     state.statistics_time = timeGetTime();
-    if (configuration.manager && !configuration.manager->methods->initialize(configuration.manager))
-        return false;
-    if (configuration.transition) configuration.transition->methods->initialize(configuration.transition);
+    if (configuration.manager) {
+        // A failed manager initialization can already own audio and VM state.
+        state.manager_started = true;
+        if (!configuration.manager->methods->initialize(configuration.manager)) return false;
+    }
+    // A synchronous WM_CLOSE from the boot script requests a clean exit.
+    // Do not start a transition, a scene or workers after that request.
+    if (!state.is_running()) return true;
+    if (configuration.transition) {
+        state.transition_started = true;
+        configuration.transition->methods->initialize(configuration.transition);
+    }
     state.requested_scene = configuration.initial_scene;
     state.current_scene = -1;
     state.pending_scene = create_scene(configuration.manager, configuration.initial_scene);
@@ -196,6 +207,8 @@ bool initialize(const Configuration& configuration) {
     }
     return true;
 }
+
+namespace {
 void message_loop() {
     MSG message{};
     while (state.is_running()) {
@@ -227,8 +240,10 @@ bool initialize_input_audio(const Configuration& configuration) {
         if (!static_cast<uint8_t>(kinoko_input_open_controllers())) return false;
         kinoko_input_open_mouse();
     }
-    return !configuration.audio || static_cast<uint8_t>(kinoko_audio_initialize_device(
+    if (!configuration.audio) return true;
+    state.audio_initialized = static_cast<uint8_t>(kinoko_audio_initialize_device(
         configuration.window, configuration.audio_options)) != 0;
+    return state.audio_initialized;
 }
 
 void update_frame() {
@@ -329,14 +344,22 @@ extern "C" void kinoko_application_shutdown() {
         if (state.pending_scene) state.pending_scene->methods->destroy(state.pending_scene, 1);
         state.pending_scene = nullptr;
     }
+    // The game manager can start playback workers even without a device.
+    const bool release_audio = state.audio_initialized || state.manager_started;
     if (auto* manager = state.config.manager) {
-        manager->methods->shutdown(manager); std::free(manager); state.config.manager = nullptr;
+        if (state.manager_started) manager->methods->shutdown(manager);
+        state.manager_started = false;
+        std::free(manager);
+        state.config.manager = nullptr;
     }
     if (auto* transition = state.config.transition) {
-        transition->methods->shutdown(transition); std::free(transition); state.config.transition = nullptr;
+        if (state.transition_started) transition->methods->shutdown(transition);
+        state.transition_started = false;
+        std::free(transition);
+        state.config.transition = nullptr;
     }
     if (state.ime_initialized) { kinoko_ime_release(state.config.window); state.ime_initialized = false; }
-    kinoko_audio_shutdown_device();
+    if (release_audio) { kinoko_audio_shutdown_device(); state.audio_initialized = false; }
     if (state.input_initialized) { kinoko_input_shutdown(); state.input_initialized = false; }
     if (state.renderer_initialized) {
         kinoko_renderer_before_reset(&kinoko_renderer, nullptr);

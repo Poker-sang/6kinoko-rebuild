@@ -63,6 +63,7 @@ struct State {
     DWORD statistics_time = 0;
     bool com_initialized = false, timer_period = false, input_initialized = false;
     bool graphics_initialized = false, renderer_initialized = false, ime_initialized = false;
+    bool audio_initialized = false, manager_started = false, transition_started = false;
     bool constructed = false, cursor_hidden = false;
     State() { InitializeCriticalSection(&scene_lock); }
     ~State() { DeleteCriticalSection(&scene_lock); }
@@ -71,6 +72,9 @@ struct State {
     State& operator=(const State&) = delete;
 };
 extern State state;
+// Transfers manager and transition ownership, including on partial startup.
+// Pair every attempt with kinoko_application_shutdown on the window thread.
+bool initialize(const Configuration& configuration);
 void activate_pending_scene();
 bool initialize_input_audio(const Configuration& configuration);
 void update_frame();
