@@ -330,6 +330,11 @@ add_library(kinoko_squirrel_cpp_vm STATIC
     "${KINOKO_SQUIRREL2_ROOT}/squirrel/sqvm.cpp"
 )
 target_link_libraries(kinoko_squirrel_cpp_vm PUBLIC kinoko_native_control kinoko_zlib)
+if(KINOKO_MATH_AUDIT)
+    # application_runtime.cpp contains the checkpoints. It must see the same
+    # audit definition as game_math.cpp, not just the final executable.
+    target_link_libraries(kinoko_squirrel_cpp_vm PRIVATE kinoko_actor_collision)
+endif()
 target_include_directories(kinoko_squirrel_cpp_vm PRIVATE
     "${KINOKO_SQUIRREL2_ROOT}/include"
     "${KINOKO_SQUIRREL2_ROOT}/squirrel"

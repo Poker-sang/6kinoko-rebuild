@@ -50,7 +50,7 @@ int main() {
     feraiseexcept(FE_INVALID);
     const int audio_flags = fetestexcept(FE_ALL_EXCEPT);
     for (uint32_t result = 0; result < 2; ++result) {
-        CHECK(kinoko_prepare_audio(audio_callback, result, nullptr, 0, 1) == result);
+        CHECK(kinoko_prepare_audio(audio_callback, result, nullptr, 0, 1) == static_cast<int>(result));
         CHECK(rounding() == _RC_DOWN);
         CHECK(fetestexcept(FE_ALL_EXCEPT) == audio_flags);
     }
