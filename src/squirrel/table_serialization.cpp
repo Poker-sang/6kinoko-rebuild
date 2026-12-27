@@ -1,6 +1,7 @@
 #include "kinoko/squirrel_host_object.hpp"
 #include "kinoko/savedata.h"
 #include "kinoko/atomic_file.hpp"
+#include "kinoko/file_reader.hpp"
 #include "kinoko/base_utilities.h"
 #include "kinoko/squirrel_game_objects.h"
 #include "kinoko/squirrel_host_compat.h"
@@ -247,14 +248,6 @@ bool write_table(TableStream &stream, Object input, const ContainerPath* ancesto
     return ok;
 }
 
-struct File {
-    HANDLE handle;
-    explicit File(const char *path, DWORD access, DWORD share, DWORD disposition)
-        : handle(CreateFileA(path, access, share, nullptr, disposition,
-                             FILE_ATTRIBUTE_NORMAL, nullptr)) {}
-    ~File() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
-    explicit operator bool() const noexcept { return handle != INVALID_HANDLE_VALUE; }
-};
 using Bytes = std::unique_ptr<unsigned char, decltype(&std::free)>;
 Bytes allocate_buffer() {
     return Bytes(static_cast<unsigned char *>(std::malloc(kFileBufferSize)), &std::free);
@@ -265,16 +258,14 @@ int32_t load_file(const char *path, Object input) {
     kinoko_trace(path);
     int32_t result = 0;
     {
-        File file(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING);
+        kinoko::io::FileReader file(path, FILE_SHARE_READ | FILE_SHARE_WRITE);
         if (file) {
             auto encoded = allocate_buffer();
             auto decoded = allocate_buffer();
-            DWORD encoded_size = 0, bytes_read = 0;
+            DWORD encoded_size = 0;
             if (encoded && decoded &&
-                ReadFile(file.handle, &encoded_size, sizeof(encoded_size), &bytes_read, nullptr) &&
-                bytes_read == sizeof(encoded_size) && encoded_size <= kFileBufferSize &&
-                ReadFile(file.handle, encoded.get(), encoded_size, &bytes_read, nullptr) &&
-                bytes_read == encoded_size) {
+                file.read(&encoded_size, sizeof(encoded_size)) && encoded_size <= kFileBufferSize &&
+                file.read(encoded.get(), encoded_size)) {
                 const int32_t decoded_size = kinoko_decompress_buffer(
                     encoded.get(), static_cast<int32_t>(encoded_size),
                     decoded.get(), kFileBufferSize);

@@ -12,7 +12,7 @@ namespace kinoko::io {
 // truncate the previous file. Exclusive creation prevents temporary-name races.
 class AtomicFile final {
     HANDLE handle_ = INVALID_HANDLE_VALUE;
-    std::string target_, temporary_;
+    std::filesystem::path target_, temporary_;
     bool owns_temporary_ = false;
     bool failed_ = false;
 public:
@@ -20,16 +20,16 @@ public:
         if (!path || !*path) return;
         try {
             // Commit and cleanup must use the same directory as the original open.
-            const auto target = std::filesystem::absolute(path);
-            target_ = target.string();
-            const auto directory = target.parent_path();
+            // A relative ANSI filename may live below a Unicode EXE directory.
+            target_ = std::filesystem::absolute(path);
+            const auto directory = target_.parent_path();
             const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
             static std::atomic<uint64_t> sequence{0};
             for (unsigned attempt = 0; attempt < 64; ++attempt) {
-                const auto name = ".kinoko-save-" + std::to_string(stamp) + "-" +
-                    std::to_string(sequence.fetch_add(1, std::memory_order_relaxed)) + ".tmp";
-                temporary_ = (directory / name).string();
-                handle_ = CreateFileA(temporary_.c_str(), GENERIC_WRITE, 0, nullptr,
+                const auto name = L".kinoko-save-" + std::to_wstring(stamp) + L"-" +
+                    std::to_wstring(sequence.fetch_add(1, std::memory_order_relaxed)) + L".tmp";
+                temporary_ = directory / name;
+                handle_ = CreateFileW(temporary_.c_str(), GENERIC_WRITE, 0, nullptr,
                     CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
                 if (handle_ != INVALID_HANDLE_VALUE) { owns_temporary_ = true; return; }
                 const auto error = GetLastError();
@@ -41,7 +41,7 @@ public:
     }
     ~AtomicFile() {
         if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);
-        if (owns_temporary_) DeleteFileA(temporary_.c_str());
+        if (owns_temporary_) DeleteFileW(temporary_.c_str());
     }
     AtomicFile(const AtomicFile&) = delete;
     AtomicFile& operator=(const AtomicFile&) = delete;
@@ -57,7 +57,7 @@ public:
         if (handle_ == INVALID_HANDLE_VALUE || failed_) return false;
         const bool flushed = FlushFileBuffers(handle_) != 0;
         const bool closed = CloseHandle(std::exchange(handle_, INVALID_HANDLE_VALUE)) != 0;
-        if (!flushed || !closed || !MoveFileExA(temporary_.c_str(), target_.c_str(),
+        if (!flushed || !closed || !MoveFileExW(temporary_.c_str(), target_.c_str(),
                 MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return false;
         owns_temporary_ = false;
         return true;

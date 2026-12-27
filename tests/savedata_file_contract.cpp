@@ -92,7 +92,7 @@ void write_bytes(const std::string& path,const Bytes& b) {
     std::ofstream out(path,std::ios::binary|std::ios::trunc);
     out.write(reinterpret_cast<const char*>(b.data()),b.size()); require(out.good(),"fixture file write");
 }
-Bytes read_bytes(const std::string& path) {
+Bytes read_bytes(const std::filesystem::path& path) {
     std::ifstream in(path,std::ios::binary); require(in.good(),"fixture file read");
     return Bytes(std::istreambuf_iterator<char>(in),{});
 }
@@ -147,8 +147,11 @@ void check_atomic_writes(Files& files) {
     {
         namespace fs = std::filesystem;
         const auto previous = fs::current_path();
-        const auto target = files.path("retained.dat");
-        fs::current_path(fs::path(target).parent_path());
+        // A name outside the usual Windows ANSI code pages makes a lossy
+        // round trip through path::string() observable even for ASCII files.
+        const auto directory = fs::path(path).parent_path() / L"settings-\U0001F3AE";
+        require(fs::create_directory(directory), "create Unicode working directory");
+        fs::current_path(directory);
         bool committed;
         {
             kinoko::io::AtomicFile writer("retained.dat"), abandoned("abandoned.dat");
@@ -156,11 +159,12 @@ void check_atomic_writes(Files& files) {
             committed = abandoned && writer.write("new", 3) && writer.commit();
         }
         fs::current_path(previous);
-        require(committed && read_bytes(target) == replacement, "relative save stays in the opening directory");
+        require(committed && read_bytes(directory / "retained.dat") == replacement,
+            "relative save stays in the opening Unicode directory");
         require(read_bytes(marker) == original, "directory changes cannot redirect replacement");
     }
-    for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(path).parent_path()))
-        require(entry.path().filename().string().rfind(".kinoko-save-",0)!=0,
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(std::filesystem::path(path).parent_path()))
+        require(entry.path().filename().native().rfind(L".kinoko-save-",0)!=0,
             "staged files close and retire on every path");
 }
 void check_saved_wire(const std::string& path,const Bytes& expected) {

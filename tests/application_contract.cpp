@@ -90,6 +90,10 @@ template<class T, class U> T method(U callback) { return reinterpret_cast<T>(cal
 int main() {
     using namespace kinoko::application;
     InitializeCriticalSection(&kinoko_graphics_lock.native);
+    for (WPARAM command : {SC_MONITORPOWER, SC_SCREENSAVE}) {
+        CHECK(dispatch_message(nullptr, WM_SYSCOMMAND, command, 0) == 1);
+        CHECK(dispatch_message(nullptr, WM_SYSCOMMAND, command | 0xf, 0) == 1);
+    }
     Configuration devices;
     for (int failure=1; failure<=5; ++failure) {
         input_result=keyboard_result=controllers_result=mouse_result=audio_result=1;

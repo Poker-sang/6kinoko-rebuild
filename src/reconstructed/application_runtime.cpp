@@ -18,7 +18,6 @@
 #include <mmsystem.h>
 #include <cstdlib>
 #include <cstdio>
-#include <cstring>
 #include <new>
 
 extern "C" {
@@ -137,7 +136,6 @@ bool initialize(const Configuration& configuration) {
     kinoko_seed_random(timeGetTime());
     state.com_initialized = SUCCEEDED(CoInitialize(nullptr));
     if (!state.com_initialized) return false;
-    kinoko_process_initialize(configuration.instance, configuration.window);
     if (!configuration.show_cursor) ShowCursor(FALSE);
     InterlockedExchange(&state.worker_failed, 0);
     InterlockedExchange(&state.running, 1);
@@ -260,9 +258,12 @@ LRESULT dispatch_message(HWND window, UINT message, WPARAM key, LPARAM parameter
         break;
     case WM_DESTROY: PostQuitMessage(0); return 0;
     case WM_CREATE: case WM_QUIT: case WM_SYSKEYUP: case WM_IME_NOTIFY: return 0;
-    case WM_SYSCOMMAND:
-        if (key == SC_MONITORPOWER || key == SC_SCREENSAVE) return 1;
+    case WM_SYSCOMMAND: {
+        // Windows reserves the low four bits for internal command details.
+        const auto command = key & 0xfff0u;
+        if (command == SC_MONITORPOWER || command == SC_SCREENSAVE) return 1;
         break;
+    }
     }
     return DefWindowProcA(window, message, key, parameter);
 }
@@ -317,11 +318,6 @@ extern "C" int kinoko_application_run(HINSTANCE instance, int show_command) {
     if (!kinoko_application_initialize_host()) return 0;
     kinoko::windows::HandleOwner singleton(CreateMutexA(nullptr, TRUE, kinoko_application_title()));
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 1;
-    char executable[MAX_PATH]{};
-    const DWORD length = GetModuleFileNameA(nullptr, executable, MAX_PATH);
-    if (length && length < MAX_PATH) {
-        if (auto* slash = std::strrchr(executable, '\\')) { slash[1] = 0; SetCurrentDirectoryA(executable); }
-    }
     WNDCLASSEXA cls{};
     cls.cbSize = sizeof(cls); cls.hInstance = instance; cls.lpszClassName = "Marisaland2";
     cls.lpfnWndProc = window_proc;
@@ -338,8 +334,11 @@ extern "C" int kinoko_application_run(HINSTANCE instance, int show_command) {
     ShowWindow(window, show_command); UpdateWindow(window);
     Configuration config;
     config.window = window; config.instance = instance;
-    config.manager = kinoko::game::create_manager();
-    kinoko_application_open_archives();
+    // Never open relative paths against the launcher's working directory.
+    if (kinoko_process_initialize(instance, window)) {
+        config.manager = kinoko::game::create_manager();
+        kinoko_application_open_archives();
+    }
     const bool initialized = config.manager && initialize(config);
     if (!initialized) {
         InterlockedExchange(&state.running, 0);

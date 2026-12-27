@@ -1,4 +1,3 @@
-// Compiled with the batch; execution is reserved for the user.
 #include "kinoko/base_utilities.h"
 #include "kinoko/critical_section.h"
 #include <array>
@@ -6,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 
@@ -37,6 +37,25 @@ void codecs() {
     require(!kinoko_compress_buffer("hello", -1, encoded.data(), encoded.size()), "negative length rejected");
     require(!kinoko_compress_buffer("hello", 5, encoded.data(), 1), "compressed output exhaustion rejected");
     require(!kinoko_decompress_buffer(compressed, 0, output.data(), output.size()), "empty decompression rejected");
+}
+void process_directory() {
+    namespace fs = std::filesystem;
+    wchar_t executable[MAX_PATH];
+    const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+    require(length && length < MAX_PATH, "contract executable path");
+    const auto expected = fs::path(executable).parent_path();
+    const auto previous = fs::current_path();
+    fs::current_path(expected.parent_path());
+    const auto instance = GetModuleHandleW(nullptr);
+    const auto initialized = kinoko_process_initialize(instance, HWND_MESSAGE);
+    const auto selected = fs::current_path();
+    fs::current_path(previous);
+    require(initialized && fs::equivalent(selected, expected), "select the EXE directory before relative reads");
+    const auto* context = kinoko_process_context();
+    require(context->instance == instance && context->window == HWND_MESSAGE &&
+            kinoko_game_window_slot == reinterpret_cast<char*>(HWND_MESSAGE), "publish borrowed window handles");
+    const auto size = std::strlen(context->executable_directory);
+    require(size && context->executable_directory[size - 1] == '\\', "cached directory retains its separator");
 }
 void paths() {
     struct Case { const char* path; const char* directory; const char* file; };
@@ -86,6 +105,6 @@ void locks() {
 }
 }
 int main() {
-    try { codecs(); paths(); locks(); return 0; }
+    try { codecs(); process_directory(); paths(); locks(); return 0; }
     catch (const std::exception& error) { std::fprintf(stderr, "%s\n", error.what()); return 1; }
 }

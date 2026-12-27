@@ -3,9 +3,9 @@
 #include "kinoko/input_devices.h"
 #include "kinoko/input_cluster.h"
 #include "kinoko/atomic_file.hpp"
+#include "kinoko/file_reader.hpp"
 #include <windows.h>
 #include <cstdint>
-#include <cstring>
 
 extern "C" {
 void kinoko_trace(const char*);
@@ -37,25 +37,12 @@ KinokoInputDevice* assignment_target(KinokoInputManager* manager, int32_t device
         return kinoko_input_devices_at(manager, 0);
     return nullptr;
 }
-class ConfigFile {
-public:
-    explicit ConfigFile(HANDLE handle): handle_(handle) {}
-    ~ConfigFile() { if (valid()) CloseHandle(handle_); }
-    ConfigFile(const ConfigFile&) = delete;
-    ConfigFile& operator=(const ConfigFile&) = delete;
-    bool valid() const { return handle_ != INVALID_HANDLE_VALUE; }
-    bool read(KinokoInputAssignment& record) {
-        DWORD count = 0;
-        return ReadFile(handle_, &record, sizeof(record), &count, nullptr) && count == sizeof(record);
-    }
-private:
-    HANDLE handle_;
-};
 int32_t diagnostic_address(const void* pointer) {
     return static_cast<int32_t>(reinterpret_cast<intptr_t>(pointer));
 }
 }
 extern "C" int32_t kinoko_input_save_config(KinokoInputManager* manager, const char* path) {
+    if (!manager || !path || !*path) return 0;
     kinoko_trace_i32("46b7c0:this", diagnostic_address(manager));
     kinoko_trace_i32("46b7c0:path", diagnostic_address(path));
     {
@@ -70,19 +57,19 @@ extern "C" int32_t kinoko_input_save_config(KinokoInputManager* manager, const c
     return 0;
 }
 extern "C" int32_t kinoko_input_load_config(KinokoInputManager* manager, const char* path) {
+    if (!manager || !path || !*path) return 0;
     kinoko_trace_i32("46b880:this", diagnostic_address(manager));
     kinoko_trace_i32("46b880:path", diagnostic_address(path));
     kinoko_trace_squirrel_name("input:config-load", diagnostic_address(path));
     {
-        ConfigFile file(CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-        if (!file.valid()) return 0;
+        kinoko::io::FileReader file(path, FILE_SHARE_READ | FILE_SHARE_WRITE);
+        if (!file) return 0;
         KinokoInputAssignment record;
-        if (file.read(record)) {
+        if (file.read(&record, sizeof(record))) {
             apply_assignment(manager->keyboard, record);
             kinoko_trace("input:config-keyboard-loaded");
             // One saved controller record is broadcast to all registered devices.
-            if (file.read(record))
+            if (file.read(&record, sizeof(record)))
                 for (uint32_t i = 0; i < kinoko_input_devices_size(manager); ++i)
                     apply_assignment(*kinoko_input_devices_at(manager, i), record);
         }
