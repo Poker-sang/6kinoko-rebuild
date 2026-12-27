@@ -49,7 +49,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\run_staged.ps1 `
 
 游戏必须从 EXE 自身目录读取三个 DAT；不能用参考目录作为工作目录，或用 `--data-dir` / `KINOKO_DATA_DIR` 绕过资源部署。部署脚本不复制 `index.dat`，也不复制或覆盖原版 `marisa[A-C].dat` 存档。
 
-构建成功、contract 编译成功和实际运行通过分别记录。游戏运行验证由用户执行；本批工作流修复已获授权，可由代理执行本地自动测试。所有历史构建、日志及失败产物保留。
+[Windows x86 工作流](workflows/windows-x86.yml) 编译全部目标，只运行带有 `ci-asset-free` 标签的 CTest 用例，无需原版 DAT。构建包保留构建和测试日志、二进制文件及诊断日志。全内存转储只留在运行器上。
+
+编译结果、测试执行结果和用户的游戏验证分别记录。保留本地构建产物及日志，包括失败的尝试。
 
 ## 源码导航
 

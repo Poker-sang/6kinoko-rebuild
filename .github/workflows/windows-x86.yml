@@ -89,7 +89,25 @@ jobs:
             -L '^ci-asset-free$' `
             2>&1 | Tee-Object build-runs/ci-${{ matrix.trace }}/ctest.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Preserve diagnostics and binaries
+      - name: Count expected artifact files
+        if: always()
+        shell: pwsh
+        run: |
+          $build = 'build-runs/ci-${{ matrix.trace }}'
+          $runtime = 'runtime-builds/ci-${{ matrix.trace }}'
+          if ((Test-Path $build) -and (Test-Path $runtime)) {
+            $logs = @(Get-ChildItem $build -File | Where-Object {
+              $_.Extension -in '.log', '.map', '.bin' -or $_.Name -eq 'source-commit.txt'
+            })
+            if (Test-Path "$build/Testing/Temporary") {
+              $logs += @(Get-ChildItem "$build/Testing/Temporary" -File -Recurse -Exclude '*.dmp')
+            }
+            $files = @(Get-ChildItem $runtime -File -Recurse -Include '*.exe', '*.dll', '*.pdb', '*.log', '*.bin')
+            Write-Host "Expected $($logs.Count + $files.Count) files including $($logs.Count) build and test records"
+            $files | Group-Object Extension | Format-Table Name, Count
+          }
+      # Keep the diagnostic log. The full-memory dumps belong only on the runner.
+      - name: Preserve logs and binaries without memory dumps
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -101,4 +119,9 @@ jobs:
             build-runs/ci-${{ matrix.trace }}/*.bin
             build-runs/ci-${{ matrix.trace }}/source-commit.txt
             build-runs/ci-${{ matrix.trace }}/Testing/Temporary/
-            runtime-builds/ci-${{ matrix.trace }}/
+            runtime-builds/ci-${{ matrix.trace }}/**/*.exe
+            runtime-builds/ci-${{ matrix.trace }}/**/*.dll
+            runtime-builds/ci-${{ matrix.trace }}/**/*.pdb
+            runtime-builds/ci-${{ matrix.trace }}/**/*.log
+            runtime-builds/ci-${{ matrix.trace }}/**/*.bin
+            !**/*.dmp

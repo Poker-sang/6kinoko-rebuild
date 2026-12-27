@@ -49,7 +49,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\run_staged.ps1 `
 
 The game must load all three DAT files beside its EXE. Do not use the reference directory as the working directory or bypass staging with `--data-dir` / `KINOKO_DATA_DIR`. The staging script does not copy `index.dat`, nor does it copy or overwrite original `marisa[A-C].dat` saves.
 
-Record successful builds, compiled contracts, and passing executions separately. Gameplay validation is performed by the user; local automated tests are authorized for this workflow repair batch. Retain all historical builds, logs, and failed artifacts.
+The [Windows x86 workflow](workflows/windows-x86.yml) compiles all targets and runs only the CTest cases labeled `ci-asset-free`. It needs no original DAT files. Its artifact retains build and test logs, binaries, and diagnostic logs. Full-memory dumps stay on the runner.
+
+Record compilation, passing tests, and user gameplay validation separately. Retain local builds and logs, including failed attempts.
 
 ## Source Guide
 

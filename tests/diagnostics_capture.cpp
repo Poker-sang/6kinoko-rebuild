@@ -62,42 +62,50 @@ static bool validate_dump(const std::string &path, DWORD code) {
     return valid;
 }
 
+// CTest reports the failed condition as well as the original exit category.
+#define CHECK(condition, code) do { if (!(condition)) { \
+    std::fprintf(stderr, "diagnostics line %d: %s\n", __LINE__, #condition); \
+    return code; \
+} } while (0)
+
 int main() {
     SetEnvironmentVariableA("KINOKO_TRACE", "0");
     SetEnvironmentVariableA("KINOKO_CAPTURE_FIRST_CHANCE", "1");
     SetEnvironmentVariableA("KINOKO_CRASH_DUMP", "1");
     SetEnvironmentVariableA("KINOKO_CAPTURE_SCRIPT_FAILURE", "1");
     kinoko_diagnostics_initialize();
-    if (kinoko_diagnostics_accepts("48a430:type") ||
-        !kinoko_diagnostics_accepts("stagevm:failure-error"))
-        return 4;
+    CHECK(!kinoko_diagnostics_accepts("48a430:type"), 4);
+    CHECK(kinoko_diagnostics_accepts("stagevm:failure-error"), 4);
     kinoko_trace("stagevm:failure-source:test fixture");
     kinoko_trace("stagevm:failure-error:first script failure");
     kinoko_trace("stagevm:failure-error:second script failure");
-    if (!handled_probe(false) || !handled_probe(false) || !handled_probe(true))
-        return 1;
+    CHECK(handled_probe(false), 1);
+    CHECK(handled_probe(false), 1);
+    CHECK(handled_probe(true), 1);
     kinoko_diagnostics_shutdown();
     char executable[MAX_PATH];
-    GetModuleFileNameA(nullptr, executable, MAX_PATH);
-    const std::string directory = std::string(executable).substr(0,
-        std::string(executable).find_last_of('\\') + 1);
+    const DWORD length = GetModuleFileNameA(nullptr, executable, MAX_PATH);
+    CHECK(length && length < MAX_PATH, 2);
+    std::string directory(executable, length);
+    const auto separator = directory.find_last_of('\\');
+    CHECK(separator != std::string::npos, 2);
+    directory.resize(separator + 1);
     std::string first, final, log, script;
-    if (!find_artifact(directory, "-first.dmp", first) ||
-        !find_artifact(directory, "-unhandled.dmp", final) ||
-        !find_artifact(directory, ".log", log) ||
-        !validate_dump(first, EXCEPTION_ACCESS_VIOLATION) ||
-        !validate_dump(final, EXCEPTION_ILLEGAL_INSTRUCTION) ||
-        !find_artifact(directory, "-script.dmp", script) ||
-        !validate_dump(script, 0xE04B0001))
-        return 2;
+    CHECK(find_artifact(directory, "-first.dmp", first), 2);
+    CHECK(find_artifact(directory, "-unhandled.dmp", final), 2);
+    CHECK(find_artifact(directory, ".log", log), 2);
+    CHECK(validate_dump(first, EXCEPTION_ACCESS_VIOLATION), 2);
+    CHECK(validate_dump(final, EXCEPTION_ILLEGAL_INSTRUCTION), 2);
+    CHECK(find_artifact(directory, "-script.dmp", script), 2);
+    CHECK(validate_dump(script, 0xE04B0001), 2);
     std::ifstream input(log);
+    CHECK(input.is_open(), 3);
     const std::string text((std::istreambuf_iterator<char>(input)), {});
-    if (text.find("first-chance") == std::string::npos ||
-        text.find("target=12345678") == std::string::npos ||
-        text.find("unhandled") == std::string::npos ||
-        text.find("second script failure") == std::string::npos ||
-        text.find("diagnostics-shutdown") == std::string::npos)
-        return 3;
+    CHECK(text.find("first-chance") != std::string::npos, 3);
+    CHECK(text.find("target=12345678") != std::string::npos, 3);
+    CHECK(text.find("unhandled") != std::string::npos, 3);
+    CHECK(text.find("second script failure") != std::string::npos, 3);
+    CHECK(text.find("diagnostics-shutdown") != std::string::npos, 3);
     std::puts("PASS: first-fault capture preserves handling, records context, and keeps separate valid dumps");
     return 0;
 }
