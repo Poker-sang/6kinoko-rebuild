@@ -44,6 +44,31 @@ void fail_worker() {
     InterlockedExchange(&state.worker_failed, 1);
     InterlockedExchange(&state.running, 0);
 }
+void set_cursor_hidden(bool hidden) {
+    // ShowCursor changes a per-thread counter. Balance only our own calls.
+    if (hidden == state.cursor_hidden) return;
+    ShowCursor(!hidden);
+    state.cursor_hidden = hidden;
+}
+void join_on_window_thread(HandleOwner& thread) {
+    if (!thread) return;
+    // A worker can still be inside SendMessage(WM_CLOSE) or SetWindowText.
+    // Service synchronous calls while joining, without dispatching queued input.
+    const HANDLE handle = thread.get();
+    for (;;) {
+        const DWORD result = MsgWaitForMultipleObjectsEx(1, &handle, INFINITE,
+            QS_SENDMESSAGE, MWMO_INPUTAVAILABLE);
+        if (result == WAIT_OBJECT_0) break;
+        if (result != WAIT_OBJECT_0 + 1) {
+            fail_worker();
+            join(thread);
+            return;
+        }
+        MSG message{};
+        PeekMessageA(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    }
+    thread.reset();
+}
 Scene* create_scene(Manager* manager, int32_t id) {
     if (!manager) return nullptr;
     try {
@@ -81,6 +106,7 @@ DWORD WINAPI game_loop(void*) {
     while (state.is_running()) {
         update_statistics();
         update_frame();
+        if (!state.is_running()) break;
         if (!state.config.separate_draw) draw_frame();
         kinoko_math_checkpoint("render-done", 0);
         if (frame_event) kinoko_frame_timer_wait(frame_event);
@@ -136,9 +162,7 @@ bool initialize(const Configuration& configuration) {
     kinoko_seed_random(timeGetTime());
     state.com_initialized = SUCCEEDED(CoInitialize(nullptr));
     if (!state.com_initialized) return false;
-    if (!configuration.show_cursor) ShowCursor(FALSE);
-    InterlockedExchange(&state.worker_failed, 0);
-    InterlockedExchange(&state.running, 1);
+    if (!configuration.show_cursor) set_cursor_hidden(true);
     if (configuration.graphics) {
         if (!kinoko_graphics_create(configuration.window, configuration.width, configuration.height)) return false;
         state.graphics_initialized = true;
@@ -173,17 +197,17 @@ bool initialize(const Configuration& configuration) {
     return true;
 }
 void message_loop() {
-    HandleOwner idle(CreateEventA(nullptr, FALSE, FALSE, nullptr));
-    if (!idle) return;
     MSG message{};
     while (state.is_running()) {
-        if (PeekMessageA(&message, nullptr, 0, 0, PM_NOREMOVE)) {
-            if (GetMessageA(&message, nullptr, 0, 0) <= 0) break;
+        if (PeekMessageA(&message, nullptr, 0, 0, PM_REMOVE)) {
+            // PeekMessage can itself dispatch a worker's synchronous close.
+            if (message.message == WM_QUIT || !state.is_running()) break;
             TranslateMessage(&message);
             DispatchMessageA(&message);
-        } else {
+        } else if (state.is_running()) {
             kinoko_graphics_poll();
-            WaitForSingleObject(idle.get(), 16);
+            if (MsgWaitForMultipleObjectsEx(0, nullptr, 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED)
+                fail_worker();
         }
     }
 }
@@ -243,20 +267,30 @@ bool draw_frame() {
     return ready != 0;
 }
 LRESULT dispatch_message(HWND window, UINT message, WPARAM key, LPARAM parameter) {
-    if (state.config.ime && static_cast<uint8_t>(kinoko_ime_dispatch(address(window), message,
+    if (state.ime_initialized && static_cast<uint8_t>(kinoko_ime_dispatch(address(window), message,
             static_cast<uint32_t>(key), static_cast<int32_t>(parameter)))) return 0;
     switch (message) {
     case WM_SYSKEYDOWN:
         if (key == VK_RETURN) {
+            if (!state.is_running() || !state.graphics_initialized) return 0;
             const bool was_fullscreen = !kinoko_graphics.present.Windowed;
             { CriticalLock lock(&state.scene_lock); kinoko_graphics_toggle_window(); }
             if (state.config.show_cursor && was_fullscreen != !kinoko_graphics.present.Windowed)
-                ShowCursor(kinoko_graphics.present.Windowed != 0);
+                set_cursor_hidden(!kinoko_graphics.present.Windowed);
             return 0;
         }
         if (key != VK_F4) return 0;
         break;
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_CLOSE:
+        // Workers, DirectInput and the IME still borrow this HWND until shutdown.
+        if (window && window == state.config.window) {
+            InterlockedExchange(&state.running, 0);
+            return 0;
+        }
+        break;
+    case WM_DESTROY:
+        if (state.is_running()) PostQuitMessage(0);
+        return 0;
     case WM_CREATE: case WM_QUIT: case WM_SYSKEYUP: case WM_IME_NOTIFY: return 0;
     case WM_SYSCOMMAND: {
         // Windows reserves the low four bits for internal command details.
@@ -280,12 +314,12 @@ extern "C" int32_t kinoko_application_frame_count() {
 extern "C" void kinoko_application_shutdown() {
     using namespace kinoko::application;
     InterlockedExchange(&state.running, 0);
-    join(state.game_thread);
-    join(state.load_thread);
+    join_on_window_thread(state.game_thread);
+    join_on_window_thread(state.load_thread);
     if (state.retire_event) SetEvent(state.retire_event.get());
-    join(state.retire_thread);
+    join_on_window_thread(state.retire_thread);
     if (state.display_event) SetEvent(state.display_event.get());
-    join(state.display_thread);
+    join_on_window_thread(state.display_thread);
     kinoko_destroy_retired_scenes();
     state.retire_event.reset(); state.display_event.reset();
     {
@@ -310,6 +344,7 @@ extern "C" void kinoko_application_shutdown() {
         state.renderer_initialized = false;
     }
     if (state.graphics_initialized) { kinoko_graphics_release(); state.graphics_initialized = false; }
+    set_cursor_hidden(false);
     if (state.com_initialized) { CoUninitialize(); state.com_initialized = false; }
     if (state.timer_period) { timeEndPeriod(1); state.timer_period = false; }
 }
@@ -317,7 +352,7 @@ extern "C" int kinoko_application_run(HINSTANCE instance, int show_command) {
     using namespace kinoko::application;
     if (!kinoko_application_initialize_host()) return 0;
     kinoko::windows::HandleOwner singleton(CreateMutexA(nullptr, TRUE, kinoko_application_title()));
-    if (GetLastError() == ERROR_ALREADY_EXISTS) return 1;
+    if (!singleton || GetLastError() == ERROR_ALREADY_EXISTS) return 1;
     WNDCLASSEXA cls{};
     cls.cbSize = sizeof(cls); cls.hInstance = instance; cls.lpszClassName = "Marisaland2";
     cls.lpfnWndProc = window_proc;
@@ -330,14 +365,20 @@ extern "C" int kinoko_application_run(HINSTANCE instance, int show_command) {
     HWND window = CreateWindowExA(WS_EX_APPWINDOW, cls.lpszClassName, kinoko_application_title(),
         WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, CW_USEDEFAULT, CW_USEDEFAULT,
         width, height, nullptr, nullptr, instance, nullptr);
-    if (!window) return 0;
+    if (!window) {
+        UnregisterClassA(cls.lpszClassName, instance);
+        return 0;
+    }
+    state.config.window = window;
+    InterlockedExchange(&state.worker_failed, 0);
+    InterlockedExchange(&state.running, 1);
     ShowWindow(window, show_command); UpdateWindow(window);
     Configuration config;
     config.window = window; config.instance = instance;
     // Never open relative paths against the launcher's working directory.
     if (kinoko_process_initialize(instance, window)) {
         config.manager = kinoko::game::create_manager();
-        kinoko_application_open_archives();
+        if (config.manager) kinoko_application_open_archives();
     }
     const bool initialized = config.manager && initialize(config);
     if (!initialized) {
@@ -345,5 +386,9 @@ extern "C" int kinoko_application_run(HINSTANCE instance, int show_command) {
         MessageBoxA(window, kinoko_application_error(), "Error", MB_OK);
     } else message_loop();
     kinoko_application_shutdown();
+    DestroyWindow(window);
+    kinoko_process_release_window(window);
+    state.config.window = nullptr;
+    UnregisterClassA(cls.lpszClassName, instance);
     return initialized && !state.worker_failed ? 0 : 1;
 }

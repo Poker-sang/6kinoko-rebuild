@@ -63,7 +63,7 @@ struct State {
     DWORD statistics_time = 0;
     bool com_initialized = false, timer_period = false, input_initialized = false;
     bool graphics_initialized = false, renderer_initialized = false, ime_initialized = false;
-    bool constructed = false;
+    bool constructed = false, cursor_hidden = false;
     State() { InitializeCriticalSection(&scene_lock); }
     ~State() { DeleteCriticalSection(&scene_lock); }
     bool is_running() { return InterlockedCompareExchange(&running, 0, 0) != 0; }

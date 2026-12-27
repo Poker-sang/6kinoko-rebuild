@@ -17,6 +17,7 @@ typedef struct KinokoProcessContext {
 } KinokoProcessContext;
 const KinokoProcessContext* kinoko_process_context(void);
 int32_t kinoko_process_initialize(HINSTANCE instance, HWND window);
+void kinoko_process_release_window(HWND window);
 /* Both output buffers, when present, must hold MAX_PATH bytes. File is optional.
    Returns the CRT error code, zero on success; retains a trailing separator. */
 int32_t kinoko_path_split(const char* path, char* directory, char* file);

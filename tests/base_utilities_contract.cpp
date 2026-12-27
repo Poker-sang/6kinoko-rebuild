@@ -54,6 +54,11 @@ void process_directory() {
     const auto* context = kinoko_process_context();
     require(context->instance == instance && context->window == HWND_MESSAGE &&
             kinoko_game_window_slot == reinterpret_cast<char*>(HWND_MESSAGE), "publish borrowed window handles");
+    kinoko_process_release_window(nullptr);
+    require(context->window == HWND_MESSAGE, "ignore an unrelated window");
+    kinoko_process_release_window(HWND_MESSAGE);
+    require(!context->window && !kinoko_game_window_slot && context->instance == instance,
+            "release both window borrows without discarding process state");
     const auto size = std::strlen(context->executable_directory);
     require(size && context->executable_directory[size - 1] == '\\', "cached directory retains its separator");
 }

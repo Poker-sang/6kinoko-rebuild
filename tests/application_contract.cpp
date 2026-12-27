@@ -1,4 +1,6 @@
 #include "kinoko/critical_section.h"
+#include "kinoko/application.h"
+#include "kinoko/base_utilities.h"
 #include "kinoko/game_runtime.h"
 #include "kinoko/direct_input.h"
 #include "kinoko/timer_events.h"
@@ -16,6 +18,8 @@
 namespace {
 std::vector<int> device_calls;
 int input_result=1, keyboard_result=1, controllers_result=1, mouse_result=1, audio_result=1;
+bool window_alive_at_release = false;
+int ime_messages = 0;
 }
 extern "C" {
 KinokoRenderer kinoko_renderer{};
@@ -33,7 +37,7 @@ const char* kinoko_application_title() { return "fixture"; }
 const char* kinoko_application_error() { return "fixture"; }
 void kinoko_seed_random(uint32_t) {}
 int32_t kinoko_audio_initialize_device(HWND, int32_t) { device_calls.push_back(5); return audio_result; }
-int32_t kinoko_audio_shutdown_device() { return 0; }
+int32_t kinoko_audio_shutdown_device() { device_calls.push_back(7); return 0; }
 int32_t kinoko_graphics_create(HWND, int32_t, int32_t) { return 0; }
 int32_t kinoko_graphics_release() { return 0; }
 int32_t kinoko_graphics_toggle_window() { return 0; }
@@ -42,17 +46,21 @@ int32_t kinoko_graphics_present() { return 0; }
 int32_t kinoko_renderer_initialize() { return 0; }
 int32_t __fastcall kinoko_renderer_before_reset(KinokoRenderer*, void*) { return 0; }
 void kinoko_remove_device_listener(KinokoDeviceListener*) {}
-int32_t kinoko_ime_dispatch(int32_t, uint32_t, uint32_t, int32_t) { return 0; }
+int32_t kinoko_ime_dispatch(int32_t, uint32_t, uint32_t, int32_t) { ++ime_messages; return 0; }
 unsigned long kinoko_run_game_math(unsigned long (__stdcall *)(void*), void*) noexcept(false) { return 0; }
 int32_t kinoko_process_initialize(HINSTANCE, HWND) { return 0; }
+void kinoko_process_release_window(HWND) {}
 int32_t kinoko_input_initialize(HWND, HINSTANCE) { device_calls.push_back(1); return input_result; }
-int32_t kinoko_input_shutdown() { return 0; }
+int32_t kinoko_input_shutdown() { device_calls.push_back(8); return 0; }
 int32_t kinoko_input_open_keyboard() { device_calls.push_back(2); return keyboard_result; }
 int32_t kinoko_input_open_controllers() { device_calls.push_back(3); return controllers_result; }
 int32_t kinoko_input_open_mouse() { device_calls.push_back(4); return mouse_result; }
 int32_t kinoko_input_poll() { return 0; }
 int32_t kinoko_ime_initialize() { return 0; }
-void kinoko_ime_release(HWND) {}
+void kinoko_ime_release(HWND window) {
+    window_alive_at_release = IsWindow(window) != FALSE;
+    device_calls.push_back(6);
+}
 HANDLE kinoko_frame_timer_register() { return nullptr; }
 void kinoko_frame_timer_wait(HANDLE) {}
 int32_t kinoko_frame_timer_unregister(HANDLE) { return 0; }
@@ -85,6 +93,21 @@ void* __fastcall scene_destroy(Scene* scene, void*, unsigned flags) {
     return scene;
 }
 template<class T, class U> T method(U callback) { return reinterpret_cast<T>(callback); }
+LRESULT CALLBACK fixture_window(HWND window, UINT message, WPARAM key, LPARAM parameter) {
+    return dispatch_message(window, message, key, parameter);
+}
+LONG close_delivered = 0;
+LONG workers_woken = 0;
+DWORD WINAPI wait_for_shutdown(void* event) {
+    if (WaitForSingleObject(event, 5000) == WAIT_OBJECT_0) InterlockedIncrement(&workers_woken);
+    return 0;
+}
+DWORD WINAPI send_close(void* argument) {
+    DWORD_PTR result = 1;
+    if (SendMessageTimeoutA(static_cast<HWND>(argument), WM_CLOSE, 0, 0, SMTO_BLOCK, 5000, &result) && !result)
+        InterlockedExchange(&close_delivered, 1);
+    return 0;
+}
 #define CHECK(value) do { if (!(value)) { std::fprintf(stderr, "application line %d: %s\n", __LINE__, #value); return 1; } } while (0)
 }
 int main() {
@@ -172,6 +195,46 @@ int main() {
         CHECK(!state.is_running() && state.worker_failed && !state.pending_scene && state.scene == &first);
     }
     state.scene = nullptr; state.config.manager = nullptr; state.config.transition = nullptr;
+    // A message-only window exercises a worker's synchronous close request
+    // during shutdown without creating a game window or opening any devices.
+    WNDCLASSA cls{};
+    cls.hInstance = GetModuleHandleA(nullptr);
+    cls.lpszClassName = "KinokoApplicationContract";
+    cls.lpfnWndProc = fixture_window;
+    CHECK(RegisterClassA(&cls));
+    HWND window = CreateWindowExA(0, cls.lpszClassName, "", 0, 0, 0, 0, 0,
+        HWND_MESSAGE, nullptr, cls.hInstance, nullptr);
+    CHECK(window);
+    state.config.window = window;
+    state.config.ime = 1;
+    state.ime_initialized = state.input_initialized = true;
+    InterlockedExchange(&state.running, 1);
+    InterlockedExchange(&state.worker_failed, 0);
+    CHECK(SendMessageA(window, WM_CLOSE, 0, 0) == 0);
+    CHECK(!state.is_running() && IsWindow(window));
+    CHECK(PostMessageA(window, WM_APP, 0, 0));
+    device_calls.clear();
+    state.retire_event.reset(CreateEventA(nullptr, FALSE, FALSE, nullptr));
+    state.display_event.reset(CreateEventA(nullptr, FALSE, FALSE, nullptr));
+    CHECK(state.retire_event && state.display_event);
+    state.retire_thread.reset(CreateThread(nullptr, 0, wait_for_shutdown, state.retire_event.get(), 0, nullptr));
+    state.display_thread.reset(CreateThread(nullptr, 0, wait_for_shutdown, state.display_event.get(), 0, nullptr));
+    CHECK(state.retire_thread && state.display_thread);
+    state.game_thread.reset(CreateThread(nullptr, 0, send_close, window, 0, nullptr));
+    CHECK(state.game_thread);
+    kinoko_application_shutdown();
+    CHECK(close_delivered && !state.worker_failed && !state.game_thread);
+    CHECK(workers_woken == 2 && !state.retire_thread && !state.display_thread);
+    CHECK(!state.retire_event && !state.display_event);
+    CHECK(window_alive_at_release && (device_calls == std::vector<int>{6, 7, 8}));
+    CHECK(!state.input_initialized && !state.ime_initialized);
+    MSG message{};
+    CHECK(PeekMessageA(&message, window, WM_APP, WM_APP, PM_REMOVE) && message.message == WM_APP);
+    const int before_destroy = ime_messages;
+    CHECK(DestroyWindow(window) && ime_messages == before_destroy);
+    CHECK(!PeekMessageA(&message, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE));
+    state.config.window = nullptr;
+    CHECK(UnregisterClassA(cls.lpszClassName, cls.hInstance));
     DeleteCriticalSection(&kinoko_graphics_lock.native);
     std::puts("PASS: typed application callbacks, transition IDs, deferred destruction and scene exit");
 }

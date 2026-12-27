@@ -10,6 +10,11 @@ KinokoProcessContext context{};
 }
 
 extern "C" const KinokoProcessContext* kinoko_process_context() { return &context; }
+extern "C" void kinoko_process_release_window(HWND window) {
+    if (context.window != window) return;
+    context.window = nullptr;
+    kinoko_game_window_slot = nullptr;
+}
 extern "C" int32_t kinoko_process_initialize(HINSTANCE instance, HWND window) {
     context.instance = instance; // Original 51B060, previously discarded.
     context.window = window;
