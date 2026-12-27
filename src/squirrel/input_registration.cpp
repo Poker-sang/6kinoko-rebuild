@@ -1,9 +1,9 @@
 #include "kinoko/squirrel_binding_detail.hpp"
 #include "kinoko/script_registration.h"
 #include "script_registration_host.hpp"
+#include "kinoko/game_host.h"
 #include "kinoko/input_devices.h"
 #include "kinoko/direct_input.h"
-#include <array>
 
 namespace {
 using namespace kinoko::script;
@@ -127,32 +127,37 @@ extern "C" int32_t kinoko_register_input_class(void) {
 // Original 46E6F0 receives the 0x513CC0 CInputManager in ECX. The host
 // retains the 0x600-byte allocation; these symbols borrow its SqPlus globals.
 extern "C" int32_t kinoko_input_initialize_script_instance(KinokoInputManager* manager) {
-    if (!manager) return 0;
-    static bool devices_constructed = false;
+    if (!manager || !current_vm()) return 0;
     const auto& host = *kinoko_input_script_symbols();
-    if (!devices_constructed) {
-        std::memset(manager, 0, host.manager_storage_bytes);
-        const std::array<int32_t, 3> empty = {
-            static_cast<int32_t>(reinterpret_cast<uintptr_t>(host.object_vtable)),
-            host.null_type, host.null_data};
-        std::memcpy(manager->script_object, empty.data(), sizeof(empty));
+    if (kinoko_sqplus_object_type(host.input_class) != OT_CLASS ||
+        kinoko_sqplus_object_type(host.root) != OT_TABLE) return 0;
+
+    const bool fresh = !manager->devices;
+    if (fresh) {
+        if (manager->cluster.devices || manager->keys.keys) return 0;
+        const auto bytes = manager == kinoko_game_objects()->input ? host.manager_storage_bytes : sizeof(*manager);
+        std::memset(manager, 0, bytes);
+        kinoko_sqplus_object_initialize(manager->script_object);
         kinoko_input_manager_construct_devices(manager, static_cast<uint32_t>(kinoko_input_snapshot.controller_count));
-        devices_constructed = true;
     }
+    if (!manager->devices || !manager->cluster.devices || !manager->keys.keys) return 0;
     kinoko_trace("46e6f0:begin");
     kinoko_trace_i32("46e6f0:this", static_cast<int32_t>(reinterpret_cast<uintptr_t>(manager)));
     kinoko_trace_i32("46e6f0:g644", static_cast<int32_t>(reinterpret_cast<uintptr_t>(host.vm)));
     const auto* input_class = static_cast<const int32_t*>(host.input_class);
     kinoko_trace_i32("46e6f0:g629-type", input_class[0]);
     kinoko_trace_i32("46e6f0:g629-data", input_class[1]);
-    std::array<int32_t, 3> instance{};
-    kinoko_sqplus_object_new_instance(instance.data(), host.input_class);
-    kinoko_trace_i32("46e6f0:instance-type", instance[1]);
-    kinoko_trace_i32("46e6f0:instance-data", instance[2]);
-    kinoko_sqplus_object_assign(manager->script_object, instance.data());
-    kinoko_sqplus_object_destroy(instance.data());
-    kinoko_sqplus_object_set_instance(manager->script_object, manager);
-    kinoko_sqplus_object_raw_set_name(host.root, "input", manager->script_object);
+    LocalHostObject instance;
+    kinoko_sqplus_object_new_instance(&instance.storage, host.input_class);
+    kinoko_trace_i32("46e6f0:instance-type", instance.storage.value._type);
+    kinoko_trace_i32("46e6f0:instance-data", data_bits(instance.storage.value));
+    if (instance.storage.value._type != OT_INSTANCE ||
+        !kinoko_sqplus_object_set_instance(&instance.storage, manager) ||
+        !kinoko_sqplus_object_raw_set_name(host.root, "input", &instance.storage)) {
+        if (fresh) kinoko_input_manager_destroy_devices(manager);
+        return 0;
+    }
+    kinoko_sqplus_object_assign(manager->script_object, &instance.storage);
     kinoko_trace("46e6f0:done");
     return 1;
 }

@@ -1,5 +1,7 @@
 #include "kinoko/game_runtime.h"
 #include "kinoko/game_host.h"
+#include "kinoko/input_manager.h"
+#include "kinoko/squirrel_host_compat.h"
 #include "kinoko/application_runtime.hpp"
 #include "kinoko/actor_records.hpp"
 #include "kinoko/audio_runtime.h"
@@ -17,9 +19,11 @@
 namespace {
 std::vector<int> calls;
 kinoko::actor::ManagerPrefix actors{};
-KinokoGameObjects objects{nullptr, reinterpret_cast<KinokoActorManager*>(&actors), nullptr, nullptr};
+KinokoInputManager input{};
+KinokoGameObjects objects{&input, reinterpret_cast<KinokoActorManager*>(&actors), nullptr, nullptr};
 bool callback_changes_mask=false, camera_changes_mask=false, alpha_changes_mask=false;
 bool scripts_ready = false;
+bool input_ready = false;
 int begin_result=1;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"game lifecycle line %d: %s\n",__LINE__,#x); std::abort(); } } while (0)
 void expect(std::initializer_list<int> expected) { CHECK(calls==std::vector<int>(expected)); calls.clear(); }
@@ -32,7 +36,22 @@ const KinokoGameObjects* kinoko_game_objects() { return &objects; }
 void kinoko_game_prepare_scripts() { calls.push_back(1); }
 int32_t kinoko_audio_initialize_playback() { calls.push_back(2); return 0; }
 int32_t kinoko_game_register_scripts() { calls.push_back(3); return scripts_ready; }
-int32_t kinoko_game_initialize_input(KinokoInputManager*) { calls.push_back(4); return 0; }
+int32_t kinoko_game_initialize_input(KinokoInputManager* manager) {
+    CHECK(manager == &input && !input.devices);
+    calls.push_back(4);
+    if (input_ready) input.devices = reinterpret_cast<KinokoInputDeviceStorage*>(&input);
+    return input_ready;
+}
+void* kinoko_sqplus_object_reset(void* object) {
+    CHECK(object == input.script_object && input.devices);
+    calls.push_back(8);
+    return object;
+}
+void kinoko_input_manager_destroy_devices(KinokoInputManager* manager) {
+    CHECK(manager == &input);
+    calls.push_back(19);
+    input.devices = nullptr;
+}
 int32_t kinoko_actor_manager_initialize(KinokoActorManager* p) { CHECK(p==objects.actors); calls.push_back(5); return 0; }
 int32_t kinoko_camera_initialize(KinokoCamera*) { calls.push_back(6); return 0; }
 int32_t kinoko_game_load_boot_script() { calls.push_back(7); return 71; }
@@ -68,6 +87,9 @@ int main() {
     auto* manager=kinoko::game::create_manager(); CHECK(manager);
     CHECK(manager->methods->initialize(manager)==0); expect({30,31,32,33,1,2,3});
     scripts_ready = true;
+    CHECK(manager->methods->initialize(manager)==0); expect({30,31,32,33,1,2,3,4});
+    CHECK(manager->methods->shutdown(manager)==81); expect({10,11,12,13,14,15,16,17,18,19});
+    input_ready = true;
     CHECK(manager->methods->initialize(manager)==71); expect({30,31,32,33,1,2,3,4,5,6,7});
     CHECK(manager->methods->create_scene(manager,1)==nullptr);
     CHECK(manager->methods->create_scene(manager,-1)==nullptr);
@@ -92,6 +114,8 @@ int main() {
     const auto* methods=scene->methods;
     scene->methods->destroy(scene,0); CHECK(scene->methods!=methods); std::free(scene);
     scene=manager->methods->create_scene(manager,0); CHECK(scene); scene->methods->destroy(scene,1);
-    CHECK(manager->methods->shutdown(manager)==81); expect({10,11,12,13,14,15,16,17,18});
+    CHECK(manager->methods->shutdown(manager)==81); expect({10,11,12,13,8,14,15,16,17,18,19});
+    CHECK(manager->methods->initialize(manager)==71); expect({30,31,32,33,1,2,3,4,5,6,7});
+    CHECK(manager->methods->shutdown(manager)==81); expect({10,11,12,13,8,14,15,16,17,18,19});
     std::free(manager);
 }

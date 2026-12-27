@@ -1,8 +1,17 @@
 #include "kinoko/input_devices.h"
+#include <new>
+#include <stdexcept>
 
-// Called once on zeroed native storage; the host owns the SqPlus base and
-// global initialization guard. The cluster borrows stable vector elements.
-extern "C" void kinoko_input_manager_construct_devices(KinokoInputManager* manager, uint32_t controllers) {
+extern "C" void kinoko_input_manager_destroy_devices(KinokoInputManager* manager) {
+    if (!manager) return;
+    kinoko_input_keys_destroy(&manager->keys);
+    // The cluster borrows vector elements. Drop those references first.
+    kinoko_input_cluster_delete(&manager->cluster, nullptr, 0);
+    kinoko_input_devices_destroy(manager);
+}
+
+extern "C" void kinoko_input_manager_construct_devices(KinokoInputManager* manager, uint32_t controllers) try {
+    if (!manager || manager->devices || manager->cluster.devices || manager->keys.keys) return;
     manager->keyboard.methods = &kinoko_input_device_methods;
     manager->cluster.device.methods = &kinoko_input_cluster_methods;
     manager->keyboard.assignment = {255, 200, 208, 203, 205,
@@ -20,6 +29,10 @@ extern "C" void kinoko_input_manager_construct_devices(KinokoInputManager* manag
     kinoko_input_keys_construct(&manager->keys);
     constexpr uint8_t scans[] = {59,60,61,62,63,64,65,66,67,68,87,88,2,3,4,5,6,7,8,9,10,11};
     for (auto scan : scans) kinoko_input_keys_add(&manager->keys, scan);
+} catch (const std::bad_alloc&) {
+    kinoko_input_manager_destroy_devices(manager);
+} catch (const std::length_error&) {
+    kinoko_input_manager_destroy_devices(manager);
 }
 namespace {
 void update(KinokoInputDevice& device) {
@@ -28,7 +41,7 @@ void update(KinokoInputDevice& device) {
 }
 // 46B9A0: controllers, keyboard, virtual cluster update, then key tracker.
 extern "C" int32_t kinoko_input_manager_update(KinokoInputManager* manager) {
-    if (!manager) return 0;
+    if (!manager || !manager->devices || !manager->cluster.devices || !manager->keys.keys) return 0;
     for (uint32_t i = 0; i < kinoko_input_devices_size(manager); ++i)
         update(*kinoko_input_devices_at(manager, i));
     update(manager->keyboard);

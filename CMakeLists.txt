@@ -667,6 +667,7 @@ set_source_files_properties(
     src/reconstructed/map_layer_binding.cpp
     src/reconstructed/actor_manager.cpp
     tests/actor_manager_contract.cpp
+    src/reconstructed/input_frame.cpp
     src/reconstructed/string_glyph_cache.cpp
     src/reconstructed/map_loading.cpp
     src/squirrel/act_binding.cpp
@@ -936,7 +937,9 @@ add_executable(kinoko_input_copy_contract tests/input_copy_contract.cpp src/reco
 target_include_directories(kinoko_input_copy_contract PRIVATE include)
 add_asset_free_test(input_copy_contract kinoko_input_copy_contract)
 
-add_executable(kinoko_input_frame_contract tests/input_frame_contract.cpp src/reconstructed/input_frame.cpp src/reconstructed/input_copy.cpp src/reconstructed/input_aggregation.cpp src/reconstructed/input_keys.cpp)
+add_executable(kinoko_input_frame_contract tests/input_frame_contract.cpp tests/allocation_failure.cpp
+    src/reconstructed/input_frame.cpp src/reconstructed/input_copy.cpp
+    src/reconstructed/input_aggregation.cpp src/reconstructed/input_keys.cpp)
 target_include_directories(kinoko_input_frame_contract PRIVATE include)
 add_asset_free_test(input_frame_contract kinoko_input_frame_contract)
 

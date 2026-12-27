@@ -1,9 +1,16 @@
 #include "kinoko/input_devices.h"
+#include "allocation_failure.hpp"
 #include <cstdio>
 #include <cstring>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "input frame line %d\n", __LINE__); return 1; } } while (0)
 static int32_t order[8];
 static unsigned calls;
+static KinokoInputManager* retiring;
+static unsigned released_after_borrows;
+static KinokoInputDevice* __fastcall destroy(KinokoInputDevice* device, void*, unsigned char flags) {
+    if (!retiring->keys.keys && !retiring->cluster.devices) ++released_after_borrows;
+    return kinoko_input_device_delete(device, nullptr, flags);
+}
 extern "C" {
 unsigned char kinoko_keyboard_state[256]{};
 void* kinoko_sqplus_object_assign(void* destination, const void* source) {
@@ -23,9 +30,22 @@ static int32_t __fastcall cluster_update(KinokoInputDevice* device, void*) {
     return 0;
 }
 int main() {
+    using kinoko::test::allocations_before_failure;
     KinokoInputManager manager{};
     manager.script_object[0] = 0x42;
-    kinoko_input_manager_construct_devices(&manager, 2);
+    // Retry on the same storage after failing each allocation in turn.
+    for (int failure = 0; ; ++failure) {
+        allocations_before_failure = failure;
+        kinoko_input_manager_construct_devices(&manager, 2);
+        if (manager.devices) {
+            CHECK(failure >= 3 && allocations_before_failure == 0);
+            allocations_before_failure = -1;
+            break;
+        }
+        CHECK(allocations_before_failure == -1 && !manager.cluster.devices && !manager.keys.keys);
+        CHECK(manager.script_object[0] == 0x42 && kinoko_input_manager_update(&manager) == 0);
+        kinoko_input_manager_destroy_devices(&manager);
+    }
     CHECK(manager.script_object[0] == 0x42);
     CHECK(kinoko_input_devices_size(&manager) == 2);
     CHECK(kinoko_input_cluster_size(&manager.cluster) == 3);
@@ -49,15 +69,18 @@ int main() {
     CHECK(manager.published.digits[0] == 1 && manager.published.digits[1] == 1 && manager.published.digits[9] == 1);
     for (int i = 2; i < 9; ++i) CHECK(manager.published.digits[i] == 0);
     CHECK(kinoko_input_manager_update(nullptr) == 0 && calls == 4);
-    kinoko_input_cluster_delete(&manager.cluster, nullptr, 0);
-    kinoko_input_keys_destroy(&manager.keys);
-    kinoko_input_devices_destroy(&manager);
-    KinokoInputManager keyboard_only{};
-    kinoko_input_manager_construct_devices(&keyboard_only, 0);
-    CHECK(kinoko_input_cluster_size(&keyboard_only.cluster) == 1);
-    CHECK(kinoko_input_cluster_at(&keyboard_only.cluster, 0) == &keyboard_only.keyboard);
-    kinoko_input_cluster_delete(&keyboard_only.cluster, nullptr, 0);
-    kinoko_input_keys_destroy(&keyboard_only.keys);
-    kinoko_input_devices_destroy(&keyboard_only);
+    const KinokoInputDeviceMethods observed{
+        reinterpret_cast<decltype(KinokoInputDeviceMethods::destroy)>(destroy), nullptr};
+    retiring = &manager;
+    for (unsigned i = 0; i < 2; ++i) kinoko_input_devices_at(&manager, i)->methods = &observed;
+    kinoko_input_manager_destroy_devices(&manager);
+    kinoko_input_manager_destroy_devices(&manager);
+    CHECK(released_after_borrows == 2 && manager.script_object[0] == 0x42);
+    CHECK(!manager.devices && !manager.cluster.devices && !manager.keys.keys);
+    kinoko_input_manager_construct_devices(&manager, 0);
+    CHECK(manager.devices && kinoko_input_devices_size(&manager) == 0);
+    CHECK(kinoko_input_cluster_size(&manager.cluster) == 1);
+    CHECK(kinoko_input_cluster_at(&manager.cluster, 0) == &manager.keyboard);
+    kinoko_input_manager_destroy_devices(&manager);
     return 0;
 }

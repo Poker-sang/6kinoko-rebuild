@@ -1,5 +1,7 @@
 #include "kinoko/game_runtime.h"
 #include "kinoko/game_host.h"
+#include "kinoko/input_manager.h"
+#include "kinoko/squirrel_host_compat.h"
 #include "kinoko/base_utilities.h"
 #include "kinoko/application.h"
 #include "kinoko/file_io.h"
@@ -43,7 +45,7 @@ extern "C" int32_t kinoko_game_initialize(void) {
     kinoko_trace("469640:audio-done");
     if (!kinoko_game_register_scripts()) return 0;
     kinoko_trace("469640:alloc-begin");
-    kinoko_game_initialize_input(objects.input);
+    if (!kinoko_game_initialize_input(objects.input)) return 0;
     kinoko_trace("469640:alloc-done");
     kinoko_trace("469640:actor-begin");
     kinoko_actor_manager_initialize(objects.actors);
@@ -54,9 +56,15 @@ extern "C" int32_t kinoko_game_initialize(void) {
     return kinoko_game_load_boot_script();
 }
 extern "C" int32_t kinoko_game_release_script_state(void) {
+    // The instance owns a VM reference. Keep its native receiver alive
+    // through the release of the class roots and VM wrappers.
+    auto* input = kinoko_game_objects()->input;
+    if (input && input->devices) kinoko_sqplus_object_reset(input->script_object);
     // 470F30 releases four distinct roots before the existing double close port.
     for (uint32_t index=0; index<4; ++index) kinoko_game_release_script_reference(index);
-    return kinoko_game_close_vm();
+    const auto result = kinoko_game_close_vm();
+    kinoko_input_manager_destroy_devices(input);
+    return result;
 }
 extern "C" int32_t kinoko_game_shutdown(void) {
     const auto& objects=*kinoko_game_objects();

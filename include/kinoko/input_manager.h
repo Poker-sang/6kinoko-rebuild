@@ -21,7 +21,10 @@ typedef struct KinokoInputManager {
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* Start with empty owners. On allocation failure all three owners are null,
+   including devices (which is allocated even for a keyboard-only manager). */
 void kinoko_input_manager_construct_devices(KinokoInputManager*, uint32_t controllers);
+void kinoko_input_manager_destroy_devices(KinokoInputManager*);
 int32_t kinoko_input_manager_update(KinokoInputManager*);
 int32_t kinoko_input_save_config(KinokoInputManager*, const char* path);
 int32_t kinoko_input_load_config(KinokoInputManager*, const char* path);

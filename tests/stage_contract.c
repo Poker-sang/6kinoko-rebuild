@@ -3398,12 +3398,38 @@ static int test_global_script_cleanup(int32_t vm, int32_t *root) {
         memcpy(saved[i], globals[i], 12);
         kinoko_sqplus_object_construct_value((void *)(intptr_t)(PTR(globals[i])), root[2], root[3]);
     }
-    CHECK((int32_t)(intptr_t)(kinoko_sqplus_root_object()) != 0);
-    CHECK(kinoko_game_release_script_state() == 0 && kinoko_primary_vm == NULL && kinoko_cached_root_slot == 0);
-    for (int i = 0; i < 5; ++i) CHECK(globals[i][1] == kinoko_null_object_type && globals[i][2] == 0);
-    CHECK(kinoko_game_release_script_state() == 0 && kinoko_cached_root_slot == 0);
+    KinokoInputManager *input = kinoko_game_objects()->input;
+    int32_t saved_root[3];
+    const int32_t saved_count = kinoko_input_snapshot.controller_count;
+    memcpy(saved_root, kinoko_script_root_storage, sizeof(saved_root));
+    kinoko_sqplus_object_construct_value(kinoko_script_root_storage, root[2], root[3]);
+    /* A table is not an Input class. Retry with an anonymous class, then
+       restart with a different controller count on the same host storage. */
+    CHECK(!kinoko_game_initialize_input(input));
+    CHECK(!input->devices && !input->cluster.devices && !input->keys.keys);
+    for (int count = 1; count >= 0; --count) {
+        CHECK(kinoko_sqplus_root_object() != NULL);
+        CHECK(SQ_SUCCEEDED(sq_newclass(kinoko_vm(vm), SQFalse)));
+        CHECK(kinoko_sqplus_object_capture(kinoko_input_class_storage, -1) == OT_CLASS);
+        sq_pop(kinoko_vm(vm), 1);
+        kinoko_input_snapshot.controller_count = count;
+        CHECK(kinoko_game_initialize_input(input));
+        CHECK(kinoko_input_devices_size(input) == (uint32_t)count);
+        CHECK(kinoko_input_cluster_at(&input->cluster, count) == &input->keyboard);
+        CHECK(kinoko_input_keys_size(&input->keys) == 22);
+        CHECK(kinoko_sqplus_object_instance(input->script_object, NULL) == input);
+        CHECK(execute_source(vm, root + 2, "if(typeof input!=\"instance\") throw \"input root\"; delete input;"));
+        CHECK(kinoko_game_release_script_state() == 0 && kinoko_primary_vm == NULL && kinoko_cached_root_slot == 0);
+        CHECK(kinoko_sqplus_object_is_null(input->script_object));
+        CHECK(!input->devices && !input->cluster.devices && !input->keys.keys);
+        for (int i = 0; i < 5; ++i) CHECK(globals[i][1] == kinoko_null_object_type && globals[i][2] == 0);
+        CHECK(kinoko_game_release_script_state() == 0 && kinoko_cached_root_slot == 0);
+        kinoko_primary_vm = kinoko_vm(vm);
+    }
+    kinoko_input_snapshot.controller_count = saved_count;
+    kinoko_sqplus_object_reset(kinoko_script_root_storage);
+    memcpy(kinoko_script_root_storage, saved_root, sizeof(saved_root));
     for (int i = 0; i < 5; ++i) memcpy(globals[i], saved[i], 12);
-    kinoko_primary_vm = (struct SQVM *)(intptr_t)vm;
     CHECK(execute_source(vm, root + 2, "if(typeof this!=\"table\") throw \"root lifetime\";"));
     puts("PASS: distinct global script receivers, root wrapper release and repeated shutdown");
     return 0;
@@ -3536,10 +3562,9 @@ static int test_texture_lifetime(void) {
 static int test_stage_update_mask(int32_t manager, int32_t vm, int32_t *root) {
     int32_t closure[3], actors[2];
     /* This fixture skips game startup, but Update always visits Input first. */
-    const int32_t input = PTR(kinoko_game_objects()->input);
-    kinoko_input_devices_construct((KinokoInputManager *)(intptr_t)(input));
-    kinoko_input_cluster_construct((KinokoInputCluster *)(intptr_t)(input + 196));
-    kinoko_input_keys_construct((KinokoKeyTracker *)(intptr_t)(input + 392));
+    KinokoInputManager *input = kinoko_game_objects()->input;
+    kinoko_input_manager_construct_devices(input, 0);
+    CHECK(input->devices && input->cluster.devices && input->keys.keys);
     void* const saved_stages=kinoko_stage_list_slot; const int32_t saved_stage_count=kinoko_stage_count;
     kinoko_stage_list_construct();
     CHECK(execute_source(vm, root + 2,
@@ -3574,9 +3599,7 @@ static int test_stage_update_mask(int32_t manager, int32_t vm, int32_t *root) {
     CHECK(*(float *)(intptr_t)(actors[1] + 240) == 11.0f);
     CHECK(vm_failures == 0);
     kinoko_stage_list_destroy();kinoko_stage_list_slot=saved_stages;kinoko_stage_count=saved_stage_count;
-    kinoko_input_keys_destroy((KinokoKeyTracker *)(intptr_t)(input + 392));
-    kinoko_input_cluster_delete((KinokoInputCluster *)(intptr_t)(input + 196), NULL, 0);
-    kinoko_input_devices_destroy((KinokoInputManager *)(intptr_t)(input));
+    kinoko_input_manager_destroy_devices(input);
     puts("PASS: stage damage/death mask freezes enemy callbacks and motion for 30 frames; player continues; groups resume");
     return 0;
 }
@@ -4510,15 +4533,9 @@ static int test_input_copy(void) {
     (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(intptr_t)(PTR(source))));
     (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(intptr_t)(PTR(target))));
     (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(intptr_t)(PTR(empty))));
-    kinoko_input_cluster_delete((KinokoInputCluster *)(intptr_t)(PTR(source)+196),NULL,0);
-    kinoko_input_cluster_delete((KinokoInputCluster *)(intptr_t)(PTR(target)+196),NULL,0);
-    kinoko_input_cluster_delete((KinokoInputCluster *)(intptr_t)(PTR(empty)+196),NULL,0);
-    kinoko_input_keys_destroy((KinokoKeyTracker *)(intptr_t)(PTR(source)+392));
-    kinoko_input_keys_destroy((KinokoKeyTracker *)(intptr_t)(PTR(target)+392));
-    kinoko_input_keys_destroy((KinokoKeyTracker *)(intptr_t)(PTR(empty)+392));
-    kinoko_input_devices_destroy((KinokoInputManager *)(intptr_t)(PTR(source)));
-    kinoko_input_devices_destroy((KinokoInputManager *)(intptr_t)(PTR(target)));
-    kinoko_input_devices_destroy((KinokoInputManager *)(intptr_t)(PTR(empty)));
+    kinoko_input_manager_destroy_devices((KinokoInputManager *)target);
+    kinoko_input_manager_destroy_devices((KinokoInputManager *)source);
+    kinoko_input_manager_destroy_devices((KinokoInputManager *)empty);
     puts("PASS: Input copy owns vectors and native deque while keeping shallow device pointers");
     return 0;
 }
