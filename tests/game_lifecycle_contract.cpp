@@ -42,6 +42,11 @@ int32_t kinoko_game_initialize_input(KinokoInputManager* manager) {
     if (input_ready) input.devices = reinterpret_cast<KinokoInputDeviceStorage*>(&input);
     return input_ready;
 }
+int32_t kinoko_sqplus_object_set_instance(void* object, void* receiver) {
+    CHECK(object == input.script_object && !receiver && input.devices);
+    calls.push_back(9);
+    return 1;
+}
 void* kinoko_sqplus_object_reset(void* object) {
     CHECK(object == input.script_object && input.devices);
     calls.push_back(8);
@@ -114,8 +119,8 @@ int main() {
     const auto* methods=scene->methods;
     scene->methods->destroy(scene,0); CHECK(scene->methods!=methods); std::free(scene);
     scene=manager->methods->create_scene(manager,0); CHECK(scene); scene->methods->destroy(scene,1);
-    CHECK(manager->methods->shutdown(manager)==81); expect({10,11,12,13,8,14,15,16,17,18,19});
+    CHECK(manager->methods->shutdown(manager)==81); expect({10,11,12,13,9,8,14,15,16,17,18,19});
     CHECK(manager->methods->initialize(manager)==71); expect({30,31,32,33,1,2,3,4,5,6,7});
-    CHECK(manager->methods->shutdown(manager)==81); expect({10,11,12,13,8,14,15,16,17,18,19});
+    CHECK(manager->methods->shutdown(manager)==81); expect({10,11,12,13,9,8,14,15,16,17,18,19});
     std::free(manager);
 }

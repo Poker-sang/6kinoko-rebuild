@@ -56,10 +56,13 @@ extern "C" int32_t kinoko_game_initialize(void) {
     return kinoko_game_load_boot_script();
 }
 extern "C" int32_t kinoko_game_release_script_state(void) {
-    // The instance owns a VM reference. Keep its native receiver alive
-    // through the release of the class roots and VM wrappers.
+    // Closing the wrappers leaves the VM and its root table alive. Detach
+    // the borrowed receiver before releasing our external reference.
     auto* input = kinoko_game_objects()->input;
-    if (input && input->devices) kinoko_sqplus_object_reset(input->script_object);
+    if (input && input->devices) {
+        kinoko_sqplus_object_set_instance(input->script_object, nullptr);
+        kinoko_sqplus_object_reset(input->script_object);
+    }
     // 470F30 releases four distinct roots before the existing double close port.
     for (uint32_t index=0; index<4; ++index) kinoko_game_release_script_reference(index);
     const auto result = kinoko_game_close_vm();

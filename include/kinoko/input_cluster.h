@@ -9,17 +9,21 @@ typedef struct KinokoInputCluster {
     uint8_t active_device, reserved193[3];
 } KinokoInputCluster;
 #ifdef __cplusplus
+#define KINOKO_INPUT_CLUSTER_MAY_THROW noexcept(false)
 extern "C" {
+#else
+#define KINOKO_INPUT_CLUSTER_MAY_THROW
 #endif
 extern const KinokoInputDeviceMethods kinoko_input_cluster_methods;
-void kinoko_input_cluster_construct(KinokoInputCluster *cluster);
+void kinoko_input_cluster_construct(KinokoInputCluster *cluster) KINOKO_INPUT_CLUSTER_MAY_THROW;
 void kinoko_input_cluster_clear(KinokoInputCluster *cluster);
-void kinoko_input_cluster_append(KinokoInputCluster *cluster, KinokoInputDevice *device);
+void kinoko_input_cluster_append(KinokoInputCluster *cluster, KinokoInputDevice *device) KINOKO_INPUT_CLUSTER_MAY_THROW;
 void kinoko_input_cluster_assign(KinokoInputCluster *destination, const KinokoInputCluster *source);
 uint32_t kinoko_input_cluster_size(const KinokoInputCluster *cluster);
 KinokoInputDevice *kinoko_input_cluster_at(const KinokoInputCluster *cluster, uint32_t index);
 KinokoInputCluster *__fastcall kinoko_input_cluster_delete(KinokoInputCluster *cluster, void *unused, unsigned char flags);
 int32_t __fastcall kinoko_input_cluster_update(KinokoInputCluster *cluster, void *unused);
+#undef KINOKO_INPUT_CLUSTER_MAY_THROW
 #ifdef __cplusplus
 }
 static_assert(sizeof(KinokoInputCluster)==196);

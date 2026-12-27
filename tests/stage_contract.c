@@ -3418,13 +3418,20 @@ static int test_global_script_cleanup(int32_t vm, int32_t *root) {
         CHECK(kinoko_input_cluster_at(&input->cluster, count) == &input->keyboard);
         CHECK(kinoko_input_keys_size(&input->keys) == 22);
         CHECK(kinoko_sqplus_object_instance(input->script_object, NULL) == input);
-        CHECK(execute_source(vm, root + 2, "if(typeof input!=\"instance\") throw \"input root\"; delete input;"));
+        CHECK(execute_source(vm, root + 2, "if (typeof input != \"instance\") throw \"input root\";"));
         CHECK(kinoko_game_release_script_state() == 0 && kinoko_primary_vm == NULL && kinoko_cached_root_slot == 0);
         CHECK(kinoko_sqplus_object_is_null(input->script_object));
         CHECK(!input->devices && !input->cluster.devices && !input->keys.keys);
         for (int i = 0; i < 5; ++i) CHECK(globals[i][1] == kinoko_null_object_type && globals[i][2] == 0);
         CHECK(kinoko_game_release_script_state() == 0 && kinoko_cached_root_slot == 0);
         kinoko_primary_vm = kinoko_vm(vm);
+        /* The VM still owns the published instance after wrapper shutdown. */
+        int32_t retained[3];
+        kinoko_sqplus_object_get_value(root + 1, retained, "input");
+        CHECK(kinoko_sqplus_object_type(retained) == OT_INSTANCE);
+        CHECK(kinoko_sqplus_object_instance(retained, NULL) == NULL);
+        kinoko_sqplus_object_destroy(retained);
+        CHECK(execute_source(vm, root + 2, "delete ::input;"));
     }
     kinoko_input_snapshot.controller_count = saved_count;
     kinoko_sqplus_object_reset(kinoko_script_root_storage);

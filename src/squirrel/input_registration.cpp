@@ -157,6 +157,7 @@ extern "C" int32_t kinoko_input_initialize_script_instance(KinokoInputManager* m
         if (fresh) kinoko_input_manager_destroy_devices(manager);
         return 0;
     }
+    if (!fresh) kinoko_sqplus_object_set_instance(manager->script_object, nullptr);
     kinoko_sqplus_object_assign(manager->script_object, &instance.storage);
     kinoko_trace("46e6f0:done");
     return 1;
