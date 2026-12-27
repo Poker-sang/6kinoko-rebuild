@@ -366,7 +366,8 @@ void scalar_variables(HSQUIRRELVM vm) {
     for (bool input : {false, true}) {
         bytes.fill(0xA5); sq_settop(vm, 0);
         sq_pushnull(vm); sq_pushnull(vm); sq_pushbool(vm, input);
-        require(up::sqplus_write_scalar(vm, info, data) == 1 && bytes[1] == input && bytes[2] == 0xA5,
+        require(up::sqplus_write_scalar(vm, info, data) == 1 &&
+                bytes[1] == static_cast<unsigned char>(input) && bytes[2] == 0xA5,
                 "source bool store is one normalized byte");
     }
     for (int byte : {0, 1, 128, 255}) {

@@ -15,7 +15,10 @@ if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
 endif()
 
 if(MSVC)
-    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/W4;/permissive-;/EHsc;/utf-8>")
+    # The VM selects /permissive below. Avoid passing both modes to cl.
+    set(is_squirrel_vm "$<STREQUAL:$<TARGET_PROPERTY:NAME>,kinoko_squirrel_cpp_vm>")
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/W4;/EHsc;/utf-8>"
+        "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:${is_squirrel_vm}>>:/permissive->")
     add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX)
 endif()
 
@@ -839,7 +842,7 @@ add_executable(kinoko_mesh_layout_contract tests/mesh_layout_contract.cpp
     src/reconstructed/mesh_model.cpp src/reconstructed/act_layout_3d.cpp)
 target_include_directories(kinoko_mesh_layout_contract PRIVATE include)
 target_link_libraries(kinoko_mesh_layout_contract PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/d3dx9_33.lib")
-add_test(NAME mesh_layout_contract COMMAND kinoko_mesh_layout_contract)
+add_asset_free_test(mesh_layout_contract kinoko_mesh_layout_contract)
 
 add_executable(kinoko_map_chip_cache_contract tests/map_chip_cache_contract.cpp tests/allocation_failure.cpp
     src/reconstructed/map_chip_cache.cpp src/reconstructed/act_map.cpp

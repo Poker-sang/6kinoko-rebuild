@@ -144,7 +144,8 @@ std::vector<short> read_all(VorbisDecoder& decoder, int chunk) {
 // Independent upstream FILE-callback decoding, in the same CRT as this test.
 // It is an oracle for the memory callback adapter, not an original-game oracle.
 std::vector<short> upstream_pcm(const std::vector<unsigned char>& bytes) {
-    FILE* file = std::tmpfile(); REQUIRE(file != nullptr);
+    FILE* file = nullptr;
+    REQUIRE(tmpfile_s(&file) == 0 && file != nullptr);
     REQUIRE(std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size());
     std::rewind(file);
     OggVorbis_File stream{}; REQUIRE(ov_open(file, &stream, nullptr, 0) == 0);
@@ -192,8 +193,8 @@ void check_stream(int channels, int rate, FILE* capture) {
 }
 int main(int argc, char** argv) {
     REQUIRE(argc == 1 || (argc == 3 && std::strcmp(argv[1], "--snapshot") == 0));
-    FILE* capture = argc == 3 ? std::fopen(argv[2], "wb") : nullptr;
-    REQUIRE(argc == 1 || capture != nullptr);
+    FILE* capture = nullptr;
+    if (argc == 3) REQUIRE(fopen_s(&capture, argv[2], "wb") == 0 && capture != nullptr);
     check_bitreader();
     int error = 0; unsigned char garbage[64]{};
     REQUIRE(!VorbisDecoder::open(nullptr, 1, error) && error == OV_EINVAL);

@@ -54,7 +54,7 @@ void format_contract(uint32_t version) {
     require(mesh.index_count==3 && mesh.indices[4]==2);
     require(mesh.material_names[0]=="stone" && mesh.attributes[0].primitive_count==1);
     require(mesh.layers[0].coordinates.size()==3);
-    require(mesh.layers[0].colors.size()==(version>=11?3:0));
+    require(mesh.layers[0].colors.size()==(version>=11?3u:0u));
     require(mesh.skins[0].bone_names[0]=="bone" && mesh.skins[0].bone_matrices[0][15]==1.0f);
     require(mesh.shapes[0].positions.size()==1);
     require(root->children[0]->children[0]->type==kinoko::mesh::NodeType::reference);

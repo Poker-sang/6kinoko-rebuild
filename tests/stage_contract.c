@@ -26,6 +26,13 @@ extern int kinoko_test_act_ownership_chain(void);
 #define PTR(value) ((int32_t)(intptr_t)(value))
 
 /* Fixture-only reader/legacy-address conveniences; production uses typed APIs. */
+static int32_t fixture_create_actor(int32_t manager, float x, float y, float z) {
+    const KinokoOwnedObjectWords empty = {
+        &kinoko_squirrel_object_methods_storage, kinoko_null_object_type, kinoko_null_object_value};
+    return PTR(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)manager,
+        &empty, x, y, z, &empty, NULL));
+}
+
 static int32_t fixture_pat_read_u8(int32_t reader, unsigned char *value)
 {
     return kinoko_reader_read_exact_abi(reader, value, 1);
@@ -310,7 +317,7 @@ static int test_pat_records(int32_t manager) {
     CHECK(blank && blank != head && *(int32_t *)(intptr_t)blank == blank);
     CHECK(*(int32_t *)(intptr_t)(blank + 4) == 0);
 
-    actor = (int32_t)(intptr_t)(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)(manager), &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, 100, 200, -1, &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, (const void *)(intptr_t)(0)));
+    actor = fixture_create_actor(manager, 100, 200, -1);
     CHECK(actor);
     kinoko_actor_set_take((KinokoActor *)(intptr_t)(actor), base);
     CHECK(*(int32_t *)(intptr_t)(actor + 200) == head);
@@ -352,7 +359,7 @@ static int test_player_pat(int32_t manager, const char *path, uint32_t offset) {
     CHECK(reader[5] == reader[3]);
     CHECK(CloseHandle(file));
     kinoko_archive_count = 0;
-    actor = (int32_t)(intptr_t)(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)(manager), &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, 100, 200, -1, &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, (const void *)(intptr_t)(0)));
+    actor = fixture_create_actor(manager, 100, 200, -1);
     CHECK(actor);
     for (int32_t take = 0; take < 10000; ++take) {
         int32_t node = pat_lookup(manager, take);
@@ -619,7 +626,7 @@ static int test_actor_step(int32_t manager, int32_t vm, int32_t *root) {
     int32_t actors[3], object[3], controls[2], weak_counts[2], refs[2];
     int32_t top = kinoko_sq_get_stack_top(((SQVM*)(uintptr_t)(uint32_t)((vm))));
     for (int i = 0; i < 3; ++i) {
-        actors[i] = (int32_t)(intptr_t)(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)(manager), &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, 0, 0, -1, &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, (const void *)(intptr_t)(0)));
+        actors[i] = fixture_create_actor(manager, 0, 0, -1);
         CHECK(actors[i]);
     }
     kinoko_sqplus_object_raw_set_name((void *)(intptr_t)(PTR(root + 1)), "stepRider", (const void *)(intptr_t)(actors[0] + 44));
@@ -679,7 +686,7 @@ static int test_actor_reset(int32_t manager, int32_t vm, int32_t *root) {
     kinoko_sqplus_object_get_value((void *)(intptr_t)(PTR(root + 1)), (void *)(intptr_t)(PTR(seed)), "resetSeed");
     actor = (int32_t)(intptr_t)(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)(manager), &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(init[0]), init[1], init[2]}, 100, 200, -1, &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(seed[0]), seed[1], seed[2]}, (const void *)(intptr_t)(0)));
     CHECK(actor);
-    parent = (int32_t)(intptr_t)(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)(manager), &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, 0, 0, -1, &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, (const void *)(intptr_t)(0)));
+    parent = fixture_create_actor(manager, 0, 0, -1);
     CHECK(parent);
     parent_control = *(int32_t *)(intptr_t)(parent + 28);
     for (int round = 0; round < 32; ++round) {
@@ -2005,7 +2012,7 @@ static int test_branch_motion(int32_t manager) {
             }
         }
         for (int direction = -1; direction <= 1; direction += 2) {
-            int32_t actor = (int32_t)(intptr_t)(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)(manager), &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, round == 1 ? 330.0f : 3120.0f, round == 1 ? 543.0f : 895.0f, (float)direction, &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, (const void *)(intptr_t)(0)));
+            int32_t actor = fixture_create_actor(manager, round == 1 ? 330.0f : 3120.0f, round == 1 ? 543.0f : 895.0f, (float)direction);
             CHECK(actor);
             kinoko_actor_set_take((KinokoActor *)(intptr_t)(actor), round == 1 ? 615 : 335);
             *(int32_t *)(intptr_t)(actor + 316) = 1;
@@ -2198,8 +2205,9 @@ static int test_script_callback_binding(int32_t vm, int32_t *root) {
     int32_t actor[160] = {0}, camera[128] = {0};
     int32_t first[3], second[3], argument[3];
     int32_t empty[7] = {0}, empty_type, empty_value;
-    void *methods[3] = {kinoko_actor_set_update_callback,
-        kinoko_actor_set_collision_callback, kinoko_camera_set_update_callback};
+    /* Exercise the erased thiscall boundary for both receiver types. */
+    void *methods[3] = {(void *)kinoko_actor_set_update_callback,
+        (void *)kinoko_actor_set_collision_callback, (void *)kinoko_camera_set_update_callback};
     int32_t *receivers[3] = {actor, actor, camera};
     int32_t *callbacks[3] = {actor + 23, actor + 30, camera + 3};
     CHECK(execute_source(vm, root + 2,
@@ -2249,7 +2257,7 @@ static int test_script_callback_binding(int32_t vm, int32_t *root) {
         CHECK(callback_external_refs(vm, root + 1) == root_refs + 3);
         CHECK(kinoko_sq_get_stack_top(((SQVM*)(uintptr_t)(uint32_t)((vm)))) == stack_top);
     }
-    kinoko_call_thiscall0_result(camera, kinoko_camera_update);
+    kinoko_camera_update((KinokoCamera *)camera, NULL);
     CHECK(kinoko_sq_get_stack_top(((SQVM*)(uintptr_t)(uint32_t)((vm)))) == stack_top);
     CHECK(execute_source(vm, root + 2,
         "if (callbackCount != 10) throw \"camera callback result\";"));
@@ -2260,7 +2268,7 @@ static int test_script_callback_binding(int32_t vm, int32_t *root) {
         kinoko_call_thiscall3_result(receivers[i], methods[i], PTR(&kinoko_squirrel_object_methods_storage), 0x05000002, 7);
     CHECK(actor[35] == empty_type && actor[36] == empty_value);
     CHECK(camera[8] == 0x05000002 && camera[9] == 7);
-    CHECK(kinoko_call_thiscall0_result(camera, kinoko_camera_update) == 0x05000002);
+    CHECK(kinoko_camera_update((KinokoCamera *)camera, NULL) == 0x05000002);
     for (int i = 0; i < 3; ++i) {
         kinoko_call_thiscall3_result(receivers[i], methods[i], PTR(&kinoko_squirrel_object_methods_storage), kinoko_null_object_type, kinoko_null_object_value);
         CHECK(callbacks[i][5] == (i == 1 ? empty_type : kinoko_null_object_type));
@@ -2272,7 +2280,7 @@ static int test_script_callback_binding(int32_t vm, int32_t *root) {
     CHECK(callback_external_refs(vm, second) == second_refs);
     CHECK(callback_external_refs(vm, root + 1) == root_refs);
     CHECK(kinoko_sq_get_stack_top(((SQVM*)(uintptr_t)(uint32_t)((vm)))) == stack_top);
-    CHECK(kinoko_call_thiscall0_result(camera, kinoko_camera_update) == kinoko_null_object_type);
+    CHECK(kinoko_camera_update((KinokoCamera *)camera, NULL) == kinoko_null_object_type);
     (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(intptr_t)(PTR(camera))));
     (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(intptr_t)(PTR(actor + 11))));
     (int32_t)(intptr_t)(kinoko_sqplus_object_destroy((void *)(intptr_t)(PTR(second))));
@@ -2491,7 +2499,7 @@ static int test_actor_state_fields(void) {
     expected[22] = 1;
     expected_manager[120] = 1;
     for (int i = 0; i < 2; ++i) {
-        CHECK(kinoko_call_thiscall0_result(actor, kinoko_actor_release) == 1);
+        CHECK(kinoko_call_thiscall0_result(actor, (void *)kinoko_actor_release) == 1);
         CHECK(memcmp(actor, expected, sizeof(actor)) == 0);
         CHECK(memcmp(manager, expected_manager, sizeof(manager)) == 0);
     }
@@ -2499,12 +2507,19 @@ static int test_actor_state_fields(void) {
     return 0;
 }
 
+static void fixture_sync_animation(int32_t target, int32_t source) {
+    KinokoOwnedObjectWords incoming;
+    kinoko_sqplus_object_copy_construct(&incoming, (const void *)(intptr_t)(source + 44));
+    kinoko_actor_sync_animation((KinokoActor *)(intptr_t)target, NULL,
+        incoming.vtable, incoming.type, incoming.value);
+}
+
 static int test_actor_animation_sync(int32_t vm, int32_t *root,
                                       int32_t target, int32_t source) {
     const int offsets[6] = {152, 200, 204, 208, 212, 216};
     int32_t saved[6], source_frame = *(int32_t *)(intptr_t)(source + 212);
     int32_t source_time = *(int32_t *)(intptr_t)(source + 216);
-    int32_t animation[4] = {0}, incoming[3];
+    int32_t animation[4] = {0};
     unsigned char frames[248 * 4] = {0};
     const int32_t indices[6] = {0, 1, 2, 3, 99, -1};
     const int32_t expected_indices[6] = {0, 1, 2, 2, 2, -1};
@@ -2518,9 +2533,7 @@ static int test_actor_animation_sync(int32_t vm, int32_t *root,
     for (int i = 0; i < 6; ++i) {
         *(int32_t *)(intptr_t)(source + 212) = indices[i];
         *(int32_t *)(intptr_t)(source + 216) = 100 + i;
-        kinoko_sqplus_object_copy_construct((void *)(intptr_t)(incoming), (const void *)(intptr_t)(source + 44));
-        kinoko_call_thiscall3_result((void *)(intptr_t)target, kinoko_actor_sync_animation,
-            incoming[0], incoming[1], incoming[2]);
+        fixture_sync_animation(target, source);
         CHECK(*(int32_t *)(intptr_t)(target + 212) == expected_indices[i]);
         CHECK(*(int32_t *)(intptr_t)(target + 216) == 100 + i);
         CHECK(*(int32_t *)(intptr_t)(target + 204) == animation[2] + 248 * expected_indices[i]);
@@ -2531,29 +2544,23 @@ static int test_actor_animation_sync(int32_t vm, int32_t *root,
     }
     animation[3] = animation[2];
     *(int32_t *)(intptr_t)(source + 212) = 20;
-    kinoko_sqplus_object_copy_construct((void *)(intptr_t)(incoming), (const void *)(intptr_t)(source + 44));
-    kinoko_call_thiscall3_result((void *)(intptr_t)target, kinoko_actor_sync_animation,
-        incoming[0], incoming[1], incoming[2]);
+    fixture_sync_animation(target, source);
     CHECK(*(int32_t *)(intptr_t)(target + 212) == 0);
     CHECK(*(int32_t *)(intptr_t)(target + 204) == animation[2]);
 
     *(int32_t *)(intptr_t)(target + 200) = 0;
     *(int32_t *)(intptr_t)(source + 216) = 999;
-    kinoko_sqplus_object_copy_construct((void *)(intptr_t)(incoming), (const void *)(intptr_t)(source + 44));
-    kinoko_call_thiscall3_result((void *)(intptr_t)target, kinoko_actor_sync_animation,
-        incoming[0], incoming[1], incoming[2]);
+    fixture_sync_animation(target, source);
     CHECK(*(int32_t *)(intptr_t)(target + 216) == 105);
     CHECK(callback_external_refs(vm, (int32_t *)(intptr_t)(source + 44)) == refs);
 
     *(int32_t *)(intptr_t)(target + 200) = PTR(animation);
-    kinoko_call_thiscall3_result((void *)(intptr_t)target, kinoko_actor_sync_animation,
-        PTR(&kinoko_squirrel_object_methods_storage), 0x05000002, 17);
+    kinoko_actor_sync_animation((KinokoActor *)(intptr_t)target, NULL,
+        &kinoko_squirrel_object_methods_storage, 0x05000002, 17);
     CHECK(*(int32_t *)(intptr_t)(target + 216) == 105);
     animation[3] = PTR(frames + sizeof(frames));
     *(int32_t *)(intptr_t)(target + 212) = 1;
-    kinoko_sqplus_object_copy_construct((void *)(intptr_t)(incoming), (const void *)(intptr_t)(target + 44));
-    kinoko_call_thiscall3_result((void *)(intptr_t)target, kinoko_actor_sync_animation,
-        incoming[0], incoming[1], incoming[2]);
+    fixture_sync_animation(target, target);
     CHECK(*(int32_t *)(intptr_t)(target + 212) == 1);
     CHECK(*(int32_t *)(intptr_t)(target + 204) == PTR(frames + 496));
 
@@ -2642,10 +2649,11 @@ static int test_act_resource_methods(void) {
     int32_t address = PTR(resource);
     words[0] = PTR(&holder);
     act[1] = 10;
-    CHECK(kinoko_call_thiscall1_result(resource, kinoko_act_set_current_time, 37) == 0);
-    CHECK(kinoko_call_thiscall0_result(resource, kinoko_act_get_current_time) == 37);
-    CHECK(kinoko_call_thiscall0_result(resource, kinoko_act_get_current_frame) == 3);
-    CHECK(kinoko_call_thiscall0_result(resource, kinoko_act_increment_frame) == 0);
+    /* Check the original thiscall entries as well as the typed calls below. */
+    CHECK(kinoko_call_thiscall1_result(resource, (void *)kinoko_act_set_current_time, 37) == 0);
+    CHECK(kinoko_call_thiscall0_result(resource, (void *)kinoko_act_get_current_time) == 37);
+    CHECK(kinoko_call_thiscall0_result(resource, (void *)kinoko_act_get_current_frame) == 3);
+    CHECK(kinoko_call_thiscall0_result(resource, (void *)kinoko_act_increment_frame) == 0);
     CHECK(words[1] == 47);
     kinoko_act_set_current_time((KinokoActRuntime *)(intptr_t)address, NULL, -31);
     CHECK(kinoko_act_get_current_frame((KinokoActRuntime *)(intptr_t)address, NULL) == -3);
@@ -2659,11 +2667,11 @@ static int test_act_resource_methods(void) {
     CHECK(words[1] == INT32_MIN + 5);
 
     uint32_t before = timeGetTime();
-    int32_t deadline = kinoko_call_thiscall1_result(resource, kinoko_act_sleep_to, 50);
+    int32_t deadline = kinoko_call_thiscall1_result(resource, (void *)kinoko_act_sleep_to, 50);
     uint32_t after = timeGetTime();
     CHECK(words[25] == deadline);
     CHECK((uint32_t)deadline - before - 50u <= after - before);
-    CHECK(kinoko_call_thiscall1_result(resource, kinoko_act_sleep, 0) == 0);
+    CHECK(kinoko_call_thiscall1_result(resource, (void *)kinoko_act_sleep, 0) == 0);
 
     InitializeCriticalSection((CRITICAL_SECTION *)(resource + 20));
     resource[8] = 1;
@@ -2681,7 +2689,7 @@ static int test_act_resource_methods(void) {
     CHECK(sprites_before.end > sprites_before.begin);
     const int32_t commands_owner = words[11], sprites_owner = words[15];
     words[38] = 4321;
-    CHECK(kinoko_call_thiscall0_result(resource, kinoko_act_end_stage) == 0);
+    CHECK(kinoko_call_thiscall0_result(resource, (void *)kinoko_act_end_stage) == 0);
     KinokoDrawSpan commands_after = kinoko_act_command_span((KinokoActRuntime*)(intptr_t)(address));
     KinokoDrawSpan sprites_after = kinoko_act_sprite_span((KinokoActRuntime*)(intptr_t)(address));
     CHECK(resource[8] == 0);
@@ -2706,8 +2714,10 @@ static int test_sprite_geometry(void) {
     const float expected_y[4] = {194.5f, 194.5f, 218.5f, 218.5f};
     const float rotated_x[4] = {105.5f, 105.5f, 81.5f, 81.5f};
     const float rotated_y[4] = {191.5f, 255.5f, 191.5f, 255.5f};
-    void *methods[3] = {kinoko_sprite_methods_storage.draw_404770, kinoko_sprite_methods_storage.draw_404bc0, kinoko_sprite_methods_storage.draw_4049c0};
-    union { float f; int32_t bits; } x = {100.0f}, y = {200.0f};
+    int32_t (__fastcall *methods[])(KinokoSprite *, void *, float, float) = {
+        kinoko_sprite_methods_storage.draw_404770, kinoko_sprite_methods_storage.draw_404bc0,
+        kinoko_sprite_methods_storage.draw_4049c0};
+    const float x = 100.0f, y = 200.0f;
     IDirect3DDevice9 *saved_device = kinoko_graphics.device;
 
     sprite.width = 32;
@@ -2726,13 +2736,13 @@ static int test_sprite_geometry(void) {
     kinoko_graphics.device = 0;
     for (int method = 0; method < 3; ++method) {
         sprite.angle = 0;
-        CHECK(kinoko_call_thiscall2_result(&sprite, methods[method], x.bits, y.bits) == 0);
+        CHECK(methods[method](&sprite, NULL, x, y) == 0);
         for (int i = 0; i < 4; ++i) {
             CHECK(sprite.vertices[i].x == expected_x[i]);
             CHECK(sprite.vertices[i].y == expected_y[i]);
         }
         sprite.angle = 90;
-        CHECK(kinoko_call_thiscall2_result(&sprite, methods[method], x.bits, y.bits) == 0);
+        CHECK(methods[method](&sprite, NULL, x, y) == 0);
         for (int i = 0; i < 4; ++i) {
             CHECK(fabsf(sprite.vertices[i].x - rotated_x[i]) < 0.0001f);
             CHECK(fabsf(sprite.vertices[i].y - rotated_y[i]) < 0.0001f);
@@ -2743,7 +2753,7 @@ static int test_sprite_geometry(void) {
     }
     sprite.angle = 0;
     sprite.scale_x = -2;
-    kinoko_sprite_transform(&sprite, x.f, y.f);
+    kinoko_sprite_transform(&sprite, x, y);
     CHECK(sprite.vertices[0].x == 107.5f && sprite.vertices[1].x == 43.5f);
     kinoko_graphics.device = saved_device;
     puts("PASS: C++ sprite vtable, pivot/scale/rotation and retained vertex attributes");
@@ -3305,7 +3315,7 @@ static int test_recovered_object_entries(int32_t vm, int32_t *root) {
 }
 
 static int stage_owner_releases;
-static int32_t __fastcall release_stage_owner(void *self, void *unused, int32_t flags) {
+static void *__fastcall release_stage_owner(KinokoActDocument *self, void *unused, unsigned char flags) {
     int32_t *owner = *(int32_t **)((char *)self + 4);
     (void)unused;
     if (flags != 1 || owner[1] != 0 || ((int32_t *)(intptr_t)owner[2])[3] != 0)
@@ -3317,7 +3327,8 @@ static int32_t __fastcall release_stage_owner(void *self, void *unused, int32_t 
 
 static int test_global_stage_cleanup(void) {
     void* saved_head = kinoko_stage_list_slot; int32_t saved_count = kinoko_stage_count;
-    void *vtable[5] = {NULL, NULL, NULL, NULL, release_stage_owner};
+    struct ActDocumentMethods vtable = {0};
+    vtable.delete_object = release_stage_owner;
     kinoko_stage_list_construct();
     const int32_t identity=PTR(kinoko_stage_list_slot);
     CHECK(kinoko_stages_update()==identity);
@@ -3335,7 +3346,7 @@ static int test_global_stage_cleanup(void) {
         int32_t *owner = calloc(3, 4);
         int32_t *source = calloc(2, 4), *runtime = calloc(48, 4);
         CHECK(owner && source && runtime);
-        source[0] = PTR(vtable);
+        source[0] = PTR(&vtable);
         source[1] = PTR(owner);
         owner[0] = PTR(source);
         owner[1] = PTR(malloc(32));
@@ -3556,10 +3567,10 @@ static int test_texture_lifetime(void) {
         int32_t layer[88] = {0}, layout[116] = {0}, render_layer[2] = {0}, camera[24] = {0};
         layout[0] = PTR(&kinoko_map_layout_methods_storage); layout[78] = PTR(layer); layout[79] = 1;
         render_layer[1] = PTR(layout);
-        CHECK(kinoko_call_thiscall0_result(layout, kinoko_map_update_all_entry) == 0);
-        CHECK(kinoko_call_thiscall4_result(layout, kinoko_map_update_visible_entry, 1, 2, 3, 4) == 0);
-        CHECK(kinoko_call_thiscall2_result(layout, kinoko_map_draw_entry, 0, 0) == 0);
-        CHECK(kinoko_call_thiscall1_result(render_layer, kinoko_map_render_layer_entry, PTR(camera)) == 0);
+        CHECK(kinoko_map_update_all_entry((KinokoActLayout *)layout, NULL) == 0);
+        CHECK(kinoko_map_update_visible_entry((KinokoActLayout *)layout, NULL, 1, 2, 3, 4) == 0);
+        CHECK(kinoko_map_draw_entry((KinokoActLayout *)layout, NULL, 0, 0) == 0);
+        CHECK(kinoko_map_render_layer_entry((KinokoRenderLayer *)render_layer, NULL, (KinokoCamera *)camera) == 0);
     }
     kinoko_graphics.device = old_device;
     puts("PASS: 5000 texture load/unload cycles release COM objects and reuse handles");
@@ -4047,20 +4058,18 @@ static int test_platform_riding(int32_t vm, int32_t *root, int32_t manager, cons
     return 0;
 }
 
-/* Render the original PAT water frames without a device/window. This exercises
-   the real loader and Actor render preparation, not a replacement water rule. */
 static int test_quad_colors(void) {
     KinokoColoredQuad quad={0};
     const uint32_t colors[4]={0x80c86432u,0x11223344u,0x55667788u,0x99aabbccu};
-    CHECK((uint32_t)kinoko_call_thiscall1_result(&quad,kinoko_sprite_methods_storage.set_vertex_colors,PTR(colors))==colors[3]);
+    CHECK(kinoko_sprite_methods_storage.set_vertex_colors(&quad, NULL, colors) == colors[3]);
     for(int i=0;i<4;++i) CHECK(quad.vertices[i].color==colors[i]);
-    CHECK((uint32_t)kinoko_call_thiscall1_result(&quad,kinoko_sprite_methods_storage.modulate_color,0x80808080u)==0x40643219u);
+    CHECK(kinoko_sprite_methods_storage.modulate_color(&quad, NULL, 0x80808080u) == 0x40643219u);
     for(int i=0;i<4;++i) CHECK(quad.vertices[i].color==0x40643219u);
     for(unsigned base=0;base<256;++base) {
         for(unsigned factor=0;factor<256;++factor) {
             const uint32_t packed=base*0x01010101u;
-            CHECK((uint32_t)kinoko_call_thiscall1_result(&quad,kinoko_sprite_methods_storage.set_color,packed)==packed);
-            CHECK((uint32_t)kinoko_call_thiscall1_result(&quad,kinoko_sprite_methods_storage.modulate_color,factor*0x01010101u)==
+            CHECK(kinoko_sprite_methods_storage.set_color(&quad, NULL, packed) == packed);
+            CHECK(kinoko_sprite_methods_storage.modulate_color(&quad, NULL, factor*0x01010101u) ==
                   (base*factor/255u)*0x01010101u);
         }
     }
@@ -4068,6 +4077,7 @@ static int test_quad_colors(void) {
     return 0;
 }
 
+/* Exercise the PAT loader and Actor render preparation without a device or window. */
 static int test_water_alpha(int32_t manager, const char *directory) {
     char path[MAX_PATH];
     const char *patterns[] = { "data/map/map.pat" };
@@ -6485,7 +6495,7 @@ int main(int argc, char **argv) {
     layout[79] = PTR(resource);
     {
         int32_t map_state = PTR(g_kinoko_map_manager_state);
-        int32_t query_actor = (int32_t)(intptr_t)(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)(manager), &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, 110, 210, -1, &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, (const void *)(intptr_t)(0)));
+        int32_t query_actor = fixture_create_actor(manager, 110, 210, -1);
         CHECK(query_actor);
         kinoko_sqplus_object_raw_set_name((void *)(intptr_t)(PTR(root + 1)), "eventProbe", (const void *)(intptr_t)(query_actor + 44));
         layout[60] = 32;
@@ -6692,7 +6702,7 @@ int main(int argc, char **argv) {
         *(uint32_t *)(chips[0].bytes + 16) = 0;
         map_proxy = PTR(kinoko_collision_register_map(kinoko_game_collision_state(), (KinokoActLayout*)(uintptr_t)(PTR(layout))));
         CHECK(map_proxy);
-        actor = (int32_t)(intptr_t)(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)(manager), &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, 50, 40, -1, &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, (const void *)(intptr_t)(0)));
+        actor = fixture_create_actor(manager, 50, 40, -1);
         CHECK(actor);
         *(int32_t *)(intptr_t)(actor + 316) = 1;
         *(int32_t *)(intptr_t)(actor + 200) = PTR(animation);
@@ -6878,7 +6888,7 @@ int main(int argc, char **argv) {
     {
         int32_t animation[14] = {0};
         int32_t frames[62] = {0};
-        int32_t actor = (int32_t)(intptr_t)(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)(manager), &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, 100, 200, -1, &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, (const void *)(intptr_t)(0)));
+        int32_t actor = fixture_create_actor(manager, 100, 200, -1);
         CHECK(actor);
         animation[2] = PTR(frames);
         animation[3] = PTR(frames + 62);
@@ -6892,7 +6902,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 8; ++i)
             __frontend_reg_store_fpr(i, 700.0L + i);
         CHECK(kinoko_call_thiscall1_result((void *)(intptr_t)actor,
-            kinoko_actor_set_take_method, 0x60000001) == PTR(frames));
+            (void *)kinoko_actor_set_take_method, 0x60000001) == PTR(frames));
         CHECK(*(float *)(intptr_t)(actor + 424) == -6.5f);
         CHECK(*(float *)(intptr_t)(actor + 428) == -20.0f);
         CHECK(*(float *)(intptr_t)(actor + 432) == 10.5f);
@@ -6938,15 +6948,12 @@ int main(int argc, char **argv) {
     CHECK(test_actor_step(manager, vm, root) == 0);
     CHECK(test_actor_reset(manager, vm, root) == 0);
     {
-        int32_t actor = (int32_t)(intptr_t)(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)(manager), &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, 100, 200, -1, &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, (const void *)(intptr_t)(0)));
-        float dx = -40.0f, dy = 0.0f;
-        int32_t dx_bits, dy_bits;
+        int32_t actor = fixture_create_actor(manager, 100, 200, -1);
+        KinokoActor *receiver = (KinokoActor *)(intptr_t)actor;
         int fault = 0;
         CHECK(actor);
-        memcpy(&dx_bits, &dx, sizeof(dx_bits));
-        memcpy(&dy_bits, &dy, sizeof(dy_bits));
         __try {
-            kinoko_call_thiscall2_result((void *)(intptr_t)actor, kinoko_method_actor_move, dx_bits, dy_bits);
+            kinoko_method_actor_move(receiver, NULL, -40.0f, 0.0f);
         } __except(EXCEPTION_EXECUTE_HANDLER) {
             fault = 1;
         }
@@ -6954,7 +6961,7 @@ int main(int argc, char **argv) {
         CHECK(*(float *)(intptr_t)(actor + 240) == 60);
         CHECK(*(float *)(intptr_t)(actor + 244) == 200);
         __try {
-            kinoko_call_thiscall0_result((void *)(intptr_t)actor, kinoko_actor_reset_method);
+            kinoko_actor_reset_method(receiver, NULL);
         } __except(EXCEPTION_EXECUTE_HANDLER) {
             fault = 1;
         }
@@ -7002,21 +7009,22 @@ int main(int argc, char **argv) {
         CHECK(constructed[28] == kinoko_null_object_type && constructed[29] == kinoko_null_object_value);
     }
     {
-        int32_t actor = (int32_t)(intptr_t)(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)(manager), &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, 100, 200, -1, &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, (const void *)(intptr_t)(0)));
+        int32_t actor = fixture_create_actor(manager, 100, 200, -1);
+        KinokoActor *receiver = (KinokoActor *)(intptr_t)actor;
         int fault = 0;
         CHECK(actor);
         __try {
-            kinoko_call_thiscall1((void *)(intptr_t)actor, kinoko_actor_set_chip_flags, 0x20);
+            kinoko_actor_set_chip_flags(receiver, NULL, 0x20);
         } __except(EXCEPTION_EXECUTE_HANDLER) {
             fault = 1;
         }
         CHECK(fault == 0);
         CHECK(*(int64_t *)(intptr_t)(actor + 392) == 0x20);
-        kinoko_call_thiscall1((void *)(intptr_t)actor, kinoko_actor_set_chip_flags, -1);
+        kinoko_actor_set_chip_flags(receiver, NULL, -1);
         CHECK(*(int64_t *)(intptr_t)(actor + 392) == -1);
-        kinoko_call_thiscall1((void *)(intptr_t)actor, kinoko_actor_set_chip_bound_type, 2);
+        kinoko_actor_set_chip_bound_type(receiver, NULL, 2);
         CHECK(*(int16_t *)(intptr_t)(actor + 410) == 2);
-        kinoko_call_thiscall1((void *)(intptr_t)actor, kinoko_actor_set_chip_flags, 0);
+        kinoko_actor_set_chip_flags(receiver, NULL, 0);
         {
             int32_t query_layout[100] = {0}, query_layer[80] = {0}, query_resource[24] = {0};
             int32_t query_records[3][8] = {{1,80,180}, {2,120,180}, {3,136,180}};
@@ -7048,25 +7056,25 @@ int main(int argc, char **argv) {
             CHECK(kinoko_sq_get_stack_top(((SQVM*)(uintptr_t)(uint32_t)((vm)))) == top);
             position_actor(actor, 100, 200);
             *(uint32_t *)(intptr_t)(actor + 472) = 0x8000;
-            CHECK(kinoko_call_thiscall0_result((void *)(intptr_t)actor, kinoko_actor_get_chip_flags) == 1);
+            CHECK(kinoko_actor_get_chip_flags(receiver, NULL) == 1);
             CHECK(*(uint32_t *)(intptr_t)(actor + 472) == 0x8000);
             position_actor(actor, 128, 200);
-            CHECK(kinoko_call_thiscall0_result((void *)(intptr_t)actor, kinoko_actor_get_chip_flags) == 6);
+            CHECK(kinoko_actor_get_chip_flags(receiver, NULL) == 6);
             position_actor(actor, 100, 200);
-            CHECK(kinoko_call_thiscall0_result((void *)(intptr_t)actor, kinoko_actor_get_chip_flags) == 1);
+            CHECK(kinoko_actor_get_chip_flags(receiver, NULL) == 1);
             *((uint8_t *)query_layer + 140) = 0;
-            CHECK(kinoko_call_thiscall0_result((void *)(intptr_t)actor, kinoko_actor_get_chip_flags) == 0);
+            CHECK(kinoko_actor_get_chip_flags(receiver, NULL) == 0);
             CHECK(execute_source(vm, root + 2,
                 "if (queryProbe.IsExistChip(80.0,180.0,96.0,212.0)) throw \"disabled region\";"));
             *((uint8_t *)query_layer + 140) = 1;
             position_actor(actor, 200, 200);
-            CHECK(kinoko_call_thiscall0_result((void *)(intptr_t)actor, kinoko_actor_get_chip_flags) == 0);
+            CHECK(kinoko_actor_get_chip_flags(receiver, NULL) == 0);
             *(float *)((char *)query_layer + 144) = 32.5f;
             position_actor(actor, 132, 200);
-            CHECK(kinoko_call_thiscall0_result((void *)(intptr_t)actor, kinoko_actor_get_chip_flags) == 1);
+            CHECK(kinoko_actor_get_chip_flags(receiver, NULL) == 1);
             CHECK(kinoko_collision_reset((KinokoCollisionState*)(uintptr_t)(PTR(g_514300_storage)), (KinokoActorManager*)(uintptr_t)(manager)));
             {
-                int32_t other = (int32_t)(intptr_t)(kinoko_actor_manager_create((KinokoActorManager *)(intptr_t)(manager), &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, 200, 300, -1, &(const KinokoOwnedObjectWords){(const void*)(uintptr_t)(PTR(&kinoko_squirrel_object_methods_storage)), kinoko_null_object_type, kinoko_null_object_value}, (const void *)(intptr_t)(0)));
+                int32_t other = fixture_create_actor(manager, 200, 300, -1);
                 int32_t candidates[2] = {actor, other};
                 int32_t saved_begin = g_514300_storage[17], saved_count = g_514300_storage[21];
                 CHECK(other);
@@ -7082,9 +7090,9 @@ int main(int argc, char **argv) {
                 g_514300_storage[21] = saved_count;
                 position_actor(actor, 132, 200);
             }
-            CHECK(kinoko_call_thiscall0_result((void *)(intptr_t)actor, kinoko_actor_get_chip_flags) == 0);
+            CHECK(kinoko_actor_get_chip_flags(receiver, NULL) == 0);
             CHECK(PTR(kinoko_collision_register_map(kinoko_game_collision_state(), (KinokoActLayout*)(uintptr_t)(PTR(query_layout)))));
-            CHECK(kinoko_call_thiscall0_result((void *)(intptr_t)actor, kinoko_actor_get_chip_flags) == 1);
+            CHECK(kinoko_actor_get_chip_flags(receiver, NULL) == 1);
             CHECK(kinoko_collision_reset((KinokoCollisionState*)(uintptr_t)(PTR(g_514300_storage)), (KinokoActorManager*)(uintptr_t)(manager)));
         }
         kinoko_script_clear_actors();
@@ -7132,10 +7140,10 @@ int main(int argc, char **argv) {
             "function CameraProbeUpdate() { ::cameraProbeCount++; }"));
         kinoko_sqplus_object_copy_construct((void *)(intptr_t)(camera), (const void *)(intptr_t)(PTR(root + 1)));
         kinoko_sqplus_object_get_value((void *)(intptr_t)(PTR(root + 1)), (void *)(intptr_t)(PTR(callback)), "CameraProbeUpdate");
-        kinoko_call_thiscall3_result(camera, kinoko_camera_set_update_callback,
-            callback[0], callback[1], callback[2]);
+        kinoko_camera_set_update_callback((KinokoCamera *)camera, NULL,
+            (const void *)(uintptr_t)callback[0], callback[1], callback[2]);
         int32_t camera_top = kinoko_sq_get_stack_top(((SQVM*)(uintptr_t)(uint32_t)((vm))));
-        kinoko_call_thiscall0_result(camera, kinoko_camera_update);
+        kinoko_call_thiscall0_result(camera, (void *)kinoko_camera_update);
         CHECK(kinoko_sq_get_stack_top(((SQVM*)(uintptr_t)(uint32_t)((vm)))) == camera_top);
         CHECK(execute_source(vm, root + 2,
             "if (cameraProbeCount != 1) throw \"camera update callback skipped\";"));
